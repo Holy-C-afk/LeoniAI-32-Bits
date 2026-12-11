@@ -8,3 +8,6 @@ pyueye>=4.95
 ultralytics>=8.1
 # Lecture d'un code-barres / DataMatrix dans une image (option "camera" pour la référence)
 zxing-cpp>=2.2
+# Interface graphique du poste (Qt 5) et export Excel
+PyQt5>=5.15
+openpyxl>=3.1

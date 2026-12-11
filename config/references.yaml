@@ -26,7 +26,7 @@ defaut:
 # Référence de démonstration (rangée du haut seulement, 7 aiguilles) : sert à tester le poste sans caméra ni modèle
 "DEMO":
   vue: face
-  nb_aiguilles: 16
+  nb_aiguilles: 7
   pas_mm: 2
   longueur_mm: 6.0
   seuil_deg: 2.5

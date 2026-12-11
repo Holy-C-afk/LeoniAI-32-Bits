@@ -11,6 +11,8 @@ inspection_aiguilles/
 ├── installer.bat           installation (une fois)
 ├── lancer_poste.bat        lance le poste de contrôle
 ├── demo.bat                démo sans caméra ni modèle
+├── lancer_interface.bat    lance l'interface graphique du poste (Qt 5)
+├── demo_interface.bat      démo de l'interface sans caméra ni modèle
 ├── config/
 │   ├── station.yaml        réglages du poste : caméra, lecture de référence, dossiers
 │   └── references.yaml     paramètres par référence : nb d'aiguilles, pas, longueur, seuil
@@ -23,6 +25,12 @@ inspection_aiguilles/
 │   ├── affichage.py        image annotée vert / rouge
 │   ├── stockage.py         archivage images + journal.csv
 │   └── config.py           lecture des fichiers config/
+├── interface/              l'écran du poste (PyQt5), séparé du programme de mesure
+│   ├── fenetre.py          fenêtre : matricule, référence, verdict, image, zoom, aiguille par aiguille
+│   ├── acquisition.py      caméra + contrôle dans un fil séparé, détection du connecteur posé
+│   ├── vue_image.py        image avec zoom et déplacement
+│   ├── journal.py          journal du jour + export Excel
+│   └── theme.py            couleurs
 ├── scripts/
 │   ├── entrainer.py        entraînement du modèle sur l'export Roboflow
 │   └── evaluer.py          mesure la fiabilité sur des images OK / NOK connues
@@ -93,6 +101,20 @@ resultats\2026-12-04\OK\REF_..._annote.jpg  image avec le verdict
 resultats\2026-12-04\OK\REF_....json        angle de chaque aiguille
 resultats\2026-12-04\NOK\...
 ```
+
+#### Avec l'interface graphique (`lancer_interface.bat`)
+- Saisir son **matricule** (une fois), puis **scanner la référence** : la douchette remplit le champ Référence et valide.
+- **Poser le connecteur** : tout est automatique. Dès que l'image est immobile, la photo est prise et contrôlée.
+  - Connecteur **mal placé** (décentré, aiguilles coupées au bord, ou moins de la moitié des aiguilles visibles) : rien n'est enregistré, le message **« PLACEZ LE CONNECTEUR CORRECTEMENT »** s'affiche sur l'image, et le contrôle repart tout seul dès qu'il est bien placé.
+  - **Retirer le connecteur** et poser le suivant : il est contrôlé automatiquement avec la même référence. Ne scanner que quand la référence change.
+  - Les boutons (Contrôler F5, Autre prise F2, Nouveau Échap) sont des **commandes de secours**.
+- Le verdict **OK** (vert) / **NOK** (rouge) s'affiche en grand avec l'image annotée (vert = aiguille droite, rouge = inclinée au-delà du seuil de `references.yaml`).
+- **◀ / ▶** sous l'image (ou Page préc. / Page suiv.) : zoom sur chaque aiguille avec son angle. Molette = zoom, glisser = déplacer, double-clic = vue entière.
+- **Autre prise** (F2) : même connecteur reposé, nouvelle photo. **Nouveau** (Échap) : tout effacer.
+- N° de série / lot et remarque : facultatifs, Entrée pour les enregistrer sur le dernier contrôle.
+- **Excel** : crée `resultats\excel\controles_AAAA-MM-JJ.xlsx` (contrôles du jour + résumé) et l'ouvre. Le journal de l'interface est dans `resultats\interface\AAAA-MM-JJ.csv`.
+- Réglages facultatifs (section `interface:` de `station.yaml`, valeurs par défaut sinon) : `seuil_changement` (4.0, image changée = autre connecteur), `seuil_nette` (15, en dessous « image floue »), `mouvement_max` (2.5), `stable_s` (0.6 s d'immobilité avant la photo), `delai_controle_s` (60 s : au-delà, le contrôle est abandonné et l'écran redevient utilisable), `ratio_aiguilles_min` (0.5 : moins de la moitié des aiguilles vues = mal placé), `marge_bord` (0.02 : aiguille à moins de 2 % du bord = coupée), `reessai_mal_place_s` (2 s entre deux essais quand le connecteur est mal placé).
+
 - Les images archivées (surtout les NOK) servent à **améliorer le modèle** : les les copier sur la clé USB, les annoter et réentraîner sur le PC perso (retour à l'étape C), puis redéployer (étape F).
 
 ## 4. Lecture de la référence (étiquette)
