@@ -1,0 +1,30 @@
+# ============ Configuration du poste de contrôle ============
+nom_poste: "Poste aiguilles"
+
+camera:
+  type: ueye            # ueye (uEye Cockpit installé) | ids (IDS peak) | webcam | dossier (simulation)
+  index: 0              # webcam uniquement
+  exposition_us: null   # null = exposition automatique, sinon ex. 20000
+  dossier: null         # type "dossier" : dossier d'images rejouées pour tester sans caméra
+
+reference:
+  # Comment le poste connaît la référence du connecteur :
+  #   douchette : lecteur code-barres USB (il "tape" le code + Entrée)  <- recommandé
+  #   camera    : code-barres / DataMatrix de l'étiquette lu dans une image caméra
+  #   manuel    : l'opérateur tape la référence au clavier
+  mode: douchette
+  camera_etiquette: null # mode "camera" : null = même caméra que le contrôle, sinon index webcam
+
+detection:
+  modele: models/best.pt   # modèle YOLOv8-pose (2 points : 0 = base, 1 = pointe)
+  confiance: 0.4
+  imgsz: 1280
+
+stockage:
+  dossier: resultats       # resultats/AAAA-MM-JJ/OK|NOK/...
+  garder_image_brute: true # image brute = futures données d'entraînement
+  journal_csv: resultats/journal.csv
+
+affichage:
+  largeur_fenetre: 1280
+  duree_verdict_ms: 0      # 0 = verdict affiché jusqu'à une touche ; ex. 3000 = 3 s puis connecteur suivant

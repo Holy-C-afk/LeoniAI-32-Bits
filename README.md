@@ -1,0 +1,115 @@
+# Contrôle des aiguilles obliques par caméra
+
+Poste de contrôle : le connecteur arrive de la machine précédente, on **lit la référence** sur son étiquette, la **caméra IDS** prend la photo, l'**IA** repère chaque aiguille, le programme **calcule l'angle**, affiche **OK / NOK** et **archive** l'image et le résultat.
+
+## 1. Organisation du projet
+
+```
+inspection_aiguilles/
+├── README.md               ce guide
+├── requirements.txt        bibliothèques Python
+├── installer.bat           installation (une fois)
+├── lancer_poste.bat        lance le poste de contrôle
+├── demo.bat                démo sans caméra ni modèle
+├── config/
+│   ├── station.yaml        réglages du poste : caméra, lecture de référence, dossiers
+│   └── references.yaml     paramètres par référence : nb d'aiguilles, pas, longueur, seuil
+├── aiguilles/              le programme (ne pas modifier pour l'usage courant)
+│   ├── station.py          boucle du poste : référence -> photo -> détection -> verdict -> archive
+│   ├── camera.py           caméra IDS uEye / IDS peak / webcam / simulation
+│   ├── reference.py        lecture de l'étiquette (douchette, code-barres caméra, clavier)
+│   ├── detecteur.py        modèle IA YOLOv8-pose (2 points par aiguille)
+│   ├── mesure.py           calcul des angles et verdict (sans IA)
+│   ├── affichage.py        image annotée vert / rouge
+│   ├── stockage.py         archivage images + journal.csv
+│   └── config.py           lecture des fichiers config/
+├── scripts/
+│   ├── entrainer.py        entraînement du modèle sur l'export Roboflow
+│   └── evaluer.py          mesure la fiabilité sur des images OK / NOK connues
+├── models/                 best.pt = modèle utilisé par le poste (entraîné sur le PC perso)
+├── dataset/                export Roboflow (data.yaml, images, labels)
+├── resultats/              archive des contrôles (créé automatiquement)
+├── demo/                   photo + points de démonstration
+└── tests/                  tests automatiques du calcul d'angle
+```
+
+## 2. Installation (une seule fois, sur le poste et sur le PC perso)
+1. Installer **Python 3.10 à 3.12** (python.org, cocher « Add to PATH »).
+2. Le logiciel IDS (uEye Cockpit) est déjà installé : rien d'autre côté caméra.
+3. Double-cliquer **`installer.bat`**.
+4. Double-cliquer **`demo.bat`** : une image avec le verdict OK doit s'afficher, et un dossier `resultats\` apparaît.
+
+## 3. Comment on travaille, étape par étape
+
+Deux PC :
+- **Poste usine** (sans réseau) : caméra, prise des photos avec **MicroCapture**, contrôle en production (`lancer_poste.bat`).
+- **PC perso** : annotation sur Roboflow et entraînement du modèle.
+Les fichiers passent de l'un à l'autre par **clé USB**.
+
+### Étape A — Régler le poste (une fois)
+- Fixer le support caméra au-dessus de l'emplacement où arrive le connecteur, toujours au même endroit (butée / gabarit).
+- Éclairage fixe (anneau LED ou lumière diffuse).
+- Régler la mise au point dans MicroCapture (image la plus nette possible), puis serrer la vis.
+- Remplir **`config/references.yaml`** avec les vraies références : nombre d'aiguilles, pas (mm), longueur libre (mm), seuil (4°).
+
+### Étape B — Prendre les photos au poste (MicroCapture)
+- Prendre les photos avec **MicroCapture**, avec le même réglage et le même éclairage que la production.
+- Nommer ou ranger les photos par connecteur (ex. `conn01_ok`, `conn02_plie4deg`).
+- Viser **200 à 300 photos**, 5 à 10 connecteurs par référence, **avec des aiguilles pliées exprès** (2°, 4°, 6°, 10°).
+- Copier les photos sur la **clé USB** et les ramener sur le PC perso.
+
+### Étape C — Annoter dans Roboflow (PC perso)
+- Envoyer les photos dans Roboflow.
+- Projet de type **Keypoint Detection**, classe `aiguille`, 2 points **dans cet ordre** : `base` (bas de la barre, sortie du plastique) puis `pointe`.
+- Position vide (pas d'aiguille) : ne rien annoter.
+- Export **YOLOv8** → décompresser dans `dataset\` (on doit avoir `dataset\data.yaml`).
+
+### Étape D — Entraîner (PC perso)
+```
+.venv\Scripts\activate
+python scripts\entrainer.py
+```
+Repart de `models\best.pt` s'il existe. Le nouveau modèle remplace `models\best.pt` (l'ancien est gardé avec la date). Sans carte graphique NVIDIA, l'entraînement peut prendre plusieurs heures : Google Colab (GPU gratuit) est une alternative.
+
+### Étape E — Vérifier la fiabilité
+Ranger des images connues dans `validation\OK\` et `validation\NOK\`, puis :
+```
+python scripts\evaluer.py validation --reference VOTRE_REF
+```
+Objectif : **0 défaut raté**, et peu de faux rejets.
+
+### Étape F — Déployer sur le poste
+- Copier sur la clé USB le nouveau `models\best.pt` (et le code si `aiguilles\`, `config\` ou les `.bat` ont changé), puis le coller dans le dossier du projet sur le poste usine.
+
+### Étape G — Production
+- Fermer uEye Cockpit, double-cliquer **`lancer_poste.bat`**.
+- La fenêtre montre la caméra en direct avec « Scannez l'étiquette ». Pour chaque connecteur : scanner l'étiquette (ou taper la référence + Entrée) → la photo est prise → verdict affiché → une touche pour passer au suivant (`q` pour quitter).
+- Une référence absente de `references.yaml` est contrôlée avec les paramètres `defaut` (un avertissement s'affiche).
+- Tout est archivé :
+```
+resultats\journal.csv                    une ligne par connecteur (ouvrir avec Excel)
+resultats\2026-12-04\OK\REF_..._brut.png    image caméra
+resultats\2026-12-04\OK\REF_..._annote.jpg  image avec le verdict
+resultats\2026-12-04\OK\REF_....json        angle de chaque aiguille
+resultats\2026-12-04\NOK\...
+```
+- Les images archivées (surtout les NOK) servent à **améliorer le modèle** : les les copier sur la clé USB, les annoter et réentraîner sur le PC perso (retour à l'étape C), puis redéployer (étape F).
+
+## 4. Lecture de la référence (étiquette)
+Réglage `reference.mode` dans `config/station.yaml` :
+| Mode | Matériel | Remarque |
+|---|---|---|
+| `douchette` (défaut) | lecteur code-barres USB (~30 €) | le plus fiable ; il « tape » le code + Entrée |
+| `camera` | caméra (même ou 2e webcam) | lit code-barres / QR / DataMatrix dans l'image |
+| `manuel` | clavier | pour les essais |
+
+Si l'étiquette n'a que du texte (pas de code-barres), il faudrait de l'OCR, moins fiable : mieux vaut demander que la machine précédente imprime un code-barres ou un DataMatrix.
+
+## 5. Mesure de l'angle (vue de face)
+Pour chaque aiguille, le modèle donne la base et la pointe. Aiguille droite : la pointe est au-dessus de la base. Inclinée de a°, elle s'écarte de L × sin(a) (L = longueur libre). Le décalage commun à tout le connecteur (caméra pas parfaitement dans l'axe) est retiré, puis l'angle est comparé au seuil. Moins d'aiguilles que prévu = aiguille manquante = NOK.
+Ordre de grandeur : à 4° et L = 5 mm, la pointe bouge de 0,35 mm, soit ~17 pixels à 50 px/mm.
+
+## 6. Tests
+```
+python -m pytest tests
+```

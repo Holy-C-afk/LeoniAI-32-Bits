@@ -1,0 +1,32 @@
+# ============ Paramètres par référence de connecteur ============
+# La clé est la référence lue sur l'étiquette.
+# vue          : face (caméra dans l'axe des aiguilles) | profil
+# nb_aiguilles : nombre d'aiguilles attendues (moins = aiguille manquante -> NOK)
+# pas_mm       : distance entre 2 aiguilles voisines (mm)
+# longueur_mm  : longueur libre de l'aiguille hors plastique (mm)
+# seuil_deg    : inclinaison maximale tolérée
+# A COMPLETER avec les vraies valeurs (2.2 et 5 sont des suppositions).
+
+defaut:
+  vue: face
+  nb_aiguilles: 16
+  pas_mm: 2
+  longueur_mm: 6.0
+  seuil_deg: 2.5
+
+# Exemple : décommentez et remplacez par une vraie référence
+# "REF-16V-BLANC":
+#   vue: face
+#   nb_aiguilles: 15
+#   pas_mm: 2.2
+#   longueur_mm: 6.0
+#   seuil_deg: 2.5
+#   modele: models/best_16v.pt   # optionnel : modèle propre à cette référence
+
+# Référence de démonstration (rangée du haut seulement, 7 aiguilles) : sert à tester le poste sans caméra ni modèle
+"DEMO":
+  vue: face
+  nb_aiguilles: 16
+  pas_mm: 2
+  longueur_mm: 6.0
+  seuil_deg: 2.5

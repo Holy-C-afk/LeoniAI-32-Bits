@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environnement Python
+.venv/
+venv/
+
+# Données (photos, annotations, résultats)
+resultats/*
+!resultats/.gitkeep
+dataset/*
+!dataset/.gitkeep
+
+# Modèles entraînés
+models/*
+!models/.gitkeep
+*.pt
+*.onnx
+
+# Fichiers locaux
+CLAUDE.md
+.claude/
+*.log
+Thumbs.db

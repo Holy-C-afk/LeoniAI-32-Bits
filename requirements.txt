@@ -1,0 +1,10 @@
+# Base (poste de contrôle)
+opencv-python>=4.8
+numpy>=1.24
+pyyaml>=6.0
+# Caméra IDS uEye via IDS Software Suite (uEye Cockpit)
+pyueye>=4.95
+# Modèle IA (détection des aiguilles)
+ultralytics>=8.1
+# Lecture d'un code-barres / DataMatrix dans une image (option "camera" pour la référence)
+zxing-cpp>=2.2

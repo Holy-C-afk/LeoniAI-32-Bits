@@ -1,0 +1,47 @@
+{
+ "note": "Rangée du haut du connecteur de demo/images/connecteur_face.jpeg, points placés à la main. Format [base_x, base_y, pointe_x, pointe_y]. La 4e position est vide sur ce connecteur.",
+ "points": [
+  [
+   480,
+   1003,
+   437,
+   973
+  ],
+  [
+   575,
+   1003,
+   552,
+   975
+  ],
+  [
+   685,
+   1003,
+   673,
+   973
+  ],
+  [
+   907,
+   1003,
+   907,
+   970
+  ],
+  [
+   1018,
+   1003,
+   1019,
+   973
+  ],
+  [
+   1131,
+   1003,
+   1133,
+   973
+  ],
+  [
+   1241,
+   1003,
+   1252,
+   970
+  ]
+ ]
+}
