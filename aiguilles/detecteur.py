@@ -16,7 +16,8 @@ class DetecteurYolo:
         self.confiance, self.imgsz = confiance, imgsz
 
     def __call__(self, image):
-        r = self.model(image, conf=self.confiance, imgsz=self.imgsz, verbose=False)[0]
+        # iou bas : deux détections sur la même aiguille (pliée) sont fusionnées
+        r = self.model(image, conf=self.confiance, iou=0.3, imgsz=self.imgsz, verbose=False)[0]
         pins = []
         if r.keypoints is not None:
             for kp in r.keypoints.xy.cpu().numpy():

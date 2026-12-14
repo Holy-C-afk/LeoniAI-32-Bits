@@ -6,10 +6,12 @@ Déroulement pour l'opérateur :
   3. Poser le connecteur : dès que l'image est immobile, la photo est prise et
      contrôlée (ou bouton Contrôler / F5).
   4. Verdict OK / NOK en grand, image annotée (vert = droite, rouge = inclinée).
-  5. Connecteur suivant : scanner sa référence. Même connecteur reposé : « Autre prise ».
+  5. Connecteur suivant : le poser, il est contrôlé avec la même référence.
+     Même connecteur reposé : « Autre prise ».
 
-Disposition : en-tête (titre, matricule, référence), bandeau d'état, puis
-l'image à gauche (avec sa barre de zoom) et le panneau de commande à droite.
+Disposition : barre du haut (titre, référence, matricule, heure), barre d'état, puis
+l'image à gauche (avec sa barre de zoom flottante) et à droite la grande carte du
+verdict, les étapes, les aiguilles une par une, les compteurs du jour et les commandes.
 Tout est en layouts : la fenêtre s'adapte à la taille de l'écran.
 """
 import argparse
@@ -19,11 +21,11 @@ import time
 from datetime import datetime
 
 import cv2
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
-from PyQt5.QtWidgets import (QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-                             QShortcut, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QSettings, Qt, QTimer
+from PyQt5.QtGui import QColor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                             QMainWindow, QMessageBox, QPushButton, QScrollArea, QShortcut, QSizePolicy,
+                             QToolButton, QVBoxLayout, QWidget)
 
 from aiguilles.config import References, charger_yaml, chemin
 from aiguilles.detecteur import DetecteurPoints
@@ -32,43 +34,91 @@ from aiguilles.stockage import Archive
 
 from .acquisition import Acquisition
 from .journal import Journal
-from .theme import COULEURS, FEUILLE_STYLE
+from . import theme
+from .theme import COULEURS, ETATS, feuille_style
 from .vue_image import VueImage
+from .widgets import CarteVerdict, Compteurs, Etapes, GrilleAiguilles, Interrupteur, Pastille
 
 ZOOM_AIGUILLE = 5.0
-LARGEUR_PANNEAU = 330
+LARGEUR_PANNEAU = 380
+
+# anciennes couleurs du bandeau -> états du nouveau thème
+GENRE_BANDEAU = {"gris_bleu": "attente", "bleu": "pret", "orange": "alerte", "rouge": "erreur",
+                 "vert_fonce": "ok", "vert": "ok"}
 
 
-def icone_oeil(taille=40):
+def icone_poste(taille=40):
+    """Icône du poste : 3 aiguilles sur leur connecteur, dans un viseur, avec une coche verte."""
+    from PyQt5.QtCore import QPointF, QRectF
     pix = QPixmap(taille, taille)
     pix.fill(Qt.transparent)
+    t = float(taille)
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(COULEURS["bleu"])); p.setPen(Qt.NoPen)
-    p.drawRoundedRect(0, 0, taille, taille, taille * .22, taille * .22)
-    p.setBrush(QColor("white"))
-    p.drawEllipse(int(taille * .14), int(taille * .3), int(taille * .72), int(taille * .4))
-    p.setBrush(QColor(COULEURS["entete"]))
-    p.drawEllipse(int(taille * .36), int(taille * .32), int(taille * .28), int(taille * .36))
-    p.setPen(QPen(QColor("white"), 2)); p.setBrush(QColor("white"))
-    p.drawEllipse(int(taille * .45), int(taille * .41), int(taille * .08), int(taille * .08))
+    # fond noir arrondi avec un léger dégradé
+    g = QLinearGradient(0, 0, 0, t)
+    g.setColorAt(0, QColor("#1f1f1f")); g.setColorAt(1, QColor("#050505"))
+    p.setBrush(g); p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(0, 0, t, t), t * .24, t * .24)
+    # coins de viseur turquoise
+    p.setPen(QPen(QColor("#2dd4bf"), max(1.5, t * .055), Qt.SolidLine, Qt.RoundCap))
+    m, l = t * .14, t * .17
+    for x, y, dx, dy in ((m, m, 1, 1), (t - m, m, -1, 1), (m, t - m, 1, -1), (t - m, t - m, -1, -1)):
+        p.drawLine(QPointF(x, y), QPointF(x + dx * l, y))
+        p.drawLine(QPointF(x, y), QPointF(x, y + dy * l))
+    # connecteur (socle) et 3 aiguilles droites
+    p.setPen(Qt.NoPen); p.setBrush(QColor("#e5e7eb"))
+    p.drawRoundedRect(QRectF(t * .26, t * .62, t * .48, t * .12), t * .03, t * .03)
+    p.setPen(QPen(QColor("#f5c542"), max(1.5, t * .065), Qt.SolidLine, Qt.RoundCap))
+    for x in (.36, .50, .64):
+        p.drawLine(QPointF(t * x, t * .60), QPointF(t * x, t * .30))
+    # coche verte
+    c = QPointF(t * .74, t * .74); r = t * .15
+    p.setPen(QPen(QColor("#0b0b0b"), max(1.0, t * .03))); p.setBrush(QColor("#22c55e"))
+    p.drawEllipse(c, r, r)
+    p.setPen(QPen(QColor("white"), max(1.2, t * .04), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPolyline(QPointF(c.x() - r * .45, c.y()), QPointF(c.x() - r * .1, c.y() + r * .38),
+                   QPointF(c.x() + r * .5, c.y() - r * .35))
     p.end()
     return pix
 
 
-def bouton(texte, style, info=""):
-    b = QPushButton(texte)
-    b.setProperty("style", style)
+def bouton(texte, touche="", info="", nom=""):
+    """Bouton large avec, à droite, la touche du clavier qui fait la même chose."""
+    b = QPushButton()
+    if nom:
+        b.setObjectName(nom)
     b.setCursor(Qt.PointingHandCursor)
     b.setFocusPolicy(Qt.NoFocus)          # le clavier (douchette) reste dans le champ Référence
+    b.setMinimumHeight(48)
+    h = QHBoxLayout(b)
+    h.setContentsMargins(14, 0, 10, 0)
+    lbl = QLabel(texte, objectName="libelle_bouton")
+    lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+    h.addWidget(lbl)
+    h.addStretch(1)
+    if touche:
+        k = QLabel(touche, objectName="touche")
+        k.setAttribute(Qt.WA_TransparentForMouseEvents)
+        h.addWidget(k)
+    b.libelle = lbl
     if info:
         b.setToolTip(info)
     return b
 
 
+def outil(texte, info=""):
+    b = QToolButton()
+    b.setText(texte)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setFocusPolicy(Qt.NoFocus)
+    b.setToolTip(info)
+    return b
+
+
 def etiquette(texte, nom):
-    lbl = QLabel(texte, objectName=nom)
-    return lbl
+    return QLabel(texte, objectName=nom)
 
 
 def souple(lbl):
@@ -76,6 +126,47 @@ def souple(lbl):
     lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
     lbl.setMinimumWidth(0)
     return lbl
+
+
+def carte(titre="", info_widget=None):
+    """Carte arrondie du panneau, avec un petit titre en capitales."""
+    c = QFrame(objectName="carte")
+    v = QVBoxLayout(c)
+    v.setContentsMargins(16, 14, 16, 16)
+    v.setSpacing(10)
+    if titre:
+        h = QHBoxLayout(); h.setSpacing(6)
+        h.addWidget(etiquette(titre, "titre_carte"))
+        h.addStretch(1)
+        if info_widget is not None:
+            h.addWidget(info_widget)
+        v.addLayout(h)
+    return c, v
+
+
+class BoiteChamp(QFrame):
+    """Champ de saisie dans une boîte arrondie, avec son libellé au-dessus (s'illumine au focus)."""
+
+    def __init__(self, libelle, nom, texte_vide):
+        super().__init__(objectName="boite_champ")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 7, 14, 7)
+        v.setSpacing(0)
+        v.addWidget(etiquette(libelle, "etiquette_champ"))
+        self.champ = QLineEdit(objectName=nom)
+        self.champ.setPlaceholderText(texte_vide)
+        self.champ.installEventFilter(self)
+        v.addWidget(self.champ)
+        self.setCursor(Qt.IBeamCursor)
+
+    def eventFilter(self, obj, e):
+        if e.type() in (e.FocusIn, e.FocusOut):
+            self.setProperty("actif", "true" if e.type() == e.FocusIn else "false")
+            self.style().unpolish(self); self.style().polish(self)
+        return False
+
+    def mousePressEvent(self, _):
+        self.champ.setFocus()
 
 
 class Fenetre(QMainWindow):
@@ -88,7 +179,9 @@ class Fenetre(QMainWindow):
         self.seuil_nette = float(cfg_ui.get("seuil_nette", 15.0))            # en dessous : « image floue »
         self.nom_poste = self.cfg.get("nom_poste", "")
         self.refs = References()
-        stock = self.cfg["stockage"]
+        stock = dict(self.cfg["stockage"])
+        if args.essai:   # essai sur PC sans caméra : archive à part, le journal de production reste propre
+            stock.update(dossier="resultats_essai", journal_csv="resultats_essai/journal.csv")
         self.archive = Archive(chemin(stock["dossier"]), chemin(stock["journal_csv"]),
                                self.nom_poste, stock.get("garder_image_brute", True))
         self.journal = Journal(chemin(stock["dossier"]))
@@ -110,11 +203,18 @@ class Fenetre(QMainWindow):
         self.mal_place = ""            # consigne si le dernier essai auto a vu un connecteur mal placé
         self.dernier_essai = 0.0
         self.precedent = ""            # verdict du connecteur précédent (affiché en attendant le suivant)
+        self.texte_bandeau = ""
         self.reessai_s = float(cfg_ui.get("reessai_mal_place_s", 2.0))
 
         self.setWindowTitle("Contrôle aiguilles - " + self.nom_poste)
-        self.setWindowIcon(QIcon(icone_oeil(64)))
-        self.setStyleSheet(FEUILLE_STYLE)
+        icone = QIcon()
+        for n in (16, 24, 32, 48, 64, 128, 256):
+            icone.addPixmap(icone_poste(n))
+        self.setWindowIcon(icone)
+        self.reglages = QSettings("Leoni", "ControleAiguilles")
+        theme.appliquer(args.theme or self.reglages.value("theme", "clair"))
+        self.genre_bandeau = "attente"
+        self.setStyleSheet(feuille_style())
         self.setMinimumSize(1024, 640)
         self._construire()
         self._raccourcis()
@@ -124,7 +224,7 @@ class Fenetre(QMainWindow):
         # caméra
         cfg_cam = dict(self.cfg["camera"])
         if args.simulation:
-            cfg_cam.update(type="dossier", dossier=args.simulation)
+            cfg_cam.update(type="dossier", dossier=args.simulation, pause_s=args.pause)
         det_force = DetecteurPoints(args.points) if args.points else None
         self.acq = Acquisition(cfg_cam, self.refs, self.cfg["detection"], self.archive, det_force,
                                nettete_min=float(cfg_ui.get("nettete_min_photo", 0.0)),
@@ -163,161 +263,179 @@ class Fenetre(QMainWindow):
         racine.setContentsMargins(0, 0, 0, 0)
         racine.setSpacing(0)
         racine.addWidget(self._entete())
-
-        self.bandeau = souple(QLabel("", objectName="bandeau"))
-        racine.addWidget(self.bandeau)
+        racine.addWidget(self._barre_etat())
 
         corps = QHBoxLayout()
-        corps.setContentsMargins(16, 16, 16, 12)
-        corps.setSpacing(16)
-        corps.addLayout(self._zone_image(), 1)
+        corps.setContentsMargins(18, 16, 18, 16)
+        corps.setSpacing(18)
+        corps.addWidget(self._zone_image(), 1)
         corps.addWidget(self._panneau())
         racine.addLayout(corps, 1)
 
     def _entete(self):
         entete = QFrame(objectName="entete")
         h = QHBoxLayout(entete)
-        h.setContentsMargins(16, 10, 16, 10)
-        h.setSpacing(12)
+        h.setContentsMargins(18, 10, 18, 10)
+        h.setSpacing(14)
 
-        logo = QLabel(); logo.setPixmap(icone_oeil(40))
+        logo = QLabel()
+        pm = icone_poste(126); pm.setDevicePixelRatio(3.0)   # net sur les écrans à 125-150 %
+        logo.setPixmap(pm)
         h.addWidget(logo)
         titres = QVBoxLayout(); titres.setSpacing(0)
-        titre = QLabel("CONTRÔLE AIGUILLES", objectName="titre")
+        titre = QLabel("Contrôle aiguilles", objectName="titre")
         titre.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)   # jamais coupé
-        self.lbl_sous_titre = QLabel(self.nom_poste, objectName="sous_titre")
         titres.addWidget(titre)
-        titres.addWidget(self.lbl_sous_titre)
+        titres.addWidget(QLabel(self.nom_poste or "Poste de contrôle", objectName="sous_titre"))
         h.addLayout(titres)
+        h.addSpacing(24)
+
+        boite_ref = BoiteChamp("RÉFÉRENCE DU CONNECTEUR", "champ_ref", "Scannez l'étiquette…")
+        self.ed_ref = boite_ref.champ
+        self.ed_ref.returnPressed.connect(self._sur_scan)
+        boite_ref.setMinimumWidth(300)
+        boite_ref.setMaximumWidth(620)
+        boite_ref.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        h.addWidget(boite_ref, 3)
+
+        boite_mat = BoiteChamp("MATRICULE", "champ_mat", "n°")
+        self.ed_mat = boite_mat.champ
+        self.ed_mat.returnPressed.connect(lambda: self.ed_ref.setFocus())
+        boite_mat.setFixedWidth(150)
+        h.addWidget(boite_mat)
         h.addStretch(1)
 
-        h.addWidget(etiquette("Matricule", "etiquette"))
-        self.ed_mat = QLineEdit(objectName="champ")
-        self.ed_mat.setFixedWidth(110)
-        self.ed_mat.setPlaceholderText("n°")
-        self.ed_mat.returnPressed.connect(lambda: self.ed_ref.setFocus())
-        h.addWidget(self.ed_mat)
-        h.addSpacing(12)
-        h.addWidget(etiquette("Référence", "etiquette"))
-        self.ed_ref = QLineEdit(objectName="champ_ref")
-        self.ed_ref.setMinimumWidth(220)
-        self.ed_ref.setMaximumWidth(460)
-        self.ed_ref.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.ed_ref.setPlaceholderText("scannez l'étiquette")
-        self.ed_ref.returnPressed.connect(self._sur_scan)
-        h.addWidget(self.ed_ref, 2)
+        heure = QVBoxLayout(); heure.setSpacing(0)
+        self.lbl_heure = QLabel("", objectName="horloge", alignment=Qt.AlignRight)
+        self.lbl_date = QLabel("", objectName="date", alignment=Qt.AlignRight)
+        heure.addWidget(self.lbl_heure); heure.addWidget(self.lbl_date)
+        h.addLayout(heure)
+        self.b_theme = QPushButton(objectName="theme")
+        self.b_theme.setFixedSize(38, 38)
+        self.b_theme.setCursor(Qt.PointingHandCursor); self.b_theme.setFocusPolicy(Qt.NoFocus)
+        self.b_theme.clicked.connect(self._changer_theme)
+        self._icone_theme()
+        h.addWidget(self.b_theme)
         return entete
 
+    def _barre_etat(self):
+        barre = QFrame(objectName="barre_etat")
+        h = QHBoxLayout(barre)
+        h.setContentsMargins(18, 8, 18, 8)
+        h.setSpacing(8)
+        self.pastille = Pastille()
+        h.addWidget(self.pastille)
+        self.bandeau = souple(QLabel("", objectName="texte_etat"))
+        h.addWidget(self.bandeau, 1)
+        return barre
+
     def _zone_image(self):
-        v = QVBoxLayout()
-        v.setSpacing(10)
         cadre = QFrame(objectName="cadre_image")
         c = QVBoxLayout(cadre); c.setContentsMargins(1, 1, 1, 1)
         self.vue = VueImage()
         c.addWidget(self.vue)
-        v.addWidget(cadre, 1)
 
-        bas = QHBoxLayout(); bas.setSpacing(8)
-        b_zm = bouton("−", "outil", "Zoom arrière (molette)"); b_zm.clicked.connect(lambda: self.vue.zoomer(0.8))
-        self.lbl_zoom = QLabel("×1,0", objectName="zoom")
-        b_zp = bouton("+", "outil", "Zoom avant (molette)"); b_zp.clicked.connect(lambda: self.vue.zoomer(1.25))
-        b_tout = bouton("Vue entière", "outil", "Toute l'image (double-clic)"); b_tout.clicked.connect(self._vue_entiere)
-        b_tout.setMinimumWidth(130)                  # jamais écrasé
-        for w in (b_zm, self.lbl_zoom, b_zp, b_tout):
-            bas.addWidget(w)
-        bas.addStretch(1)
-        self.b_prec = bouton("◀", "outil", "Aiguille précédente (Page préc.)")
+        # barre d'outils flottante, posée sur l'image
+        barre = QFrame()
+        barre.setStyleSheet("QFrame { background: rgba(0,0,0,0.78); border: 1px solid rgba(255,255,255,0.10);"
+                            " border-radius: 20px; } QLabel { background: transparent; border: none; }")
+        h = QHBoxLayout(barre); h.setContentsMargins(8, 4, 8, 4); h.setSpacing(2)
+        b_zm = outil("−", "Zoom arrière (molette)"); b_zm.clicked.connect(lambda: self.vue.zoomer(0.8))
+        self.lbl_zoom = QLabel("×1,0")
+        self.lbl_zoom.setFixedWidth(46); self.lbl_zoom.setAlignment(Qt.AlignCenter)
+        self.lbl_zoom.setStyleSheet("font-size:13px; font-weight:600; color:#cbd5e1;")
+        b_zp = outil("+", "Zoom avant (molette)"); b_zp.clicked.connect(lambda: self.vue.zoomer(1.25))
+        b_tout = outil("⤢  Vue entière", "Toute l'image (double-clic)"); b_tout.clicked.connect(self._vue_entiere)
+        sep = QFrame(); sep.setFixedSize(1, 22); sep.setStyleSheet("background: rgba(255,255,255,0.15); border:none;")
+        self.b_prec = outil("◀", "Aiguille précédente (Page préc.)")
         self.b_prec.clicked.connect(lambda: self._aiguille(-1))
-        self.lbl_aiguille = QLabel("", objectName="aiguille", alignment=Qt.AlignCenter)
-        self.lbl_aiguille.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.lbl_aiguille.setMinimumWidth(150)
-        self.lbl_aiguille.setMaximumWidth(260)
-        self.b_suiv = bouton("▶", "outil", "Aiguille suivante (Page suiv.)")
+        self.lbl_aiguille = QLabel("")
+        self.lbl_aiguille.setAlignment(Qt.AlignCenter)
+        self.lbl_aiguille.setFixedWidth(190)
+        self.b_suiv = outil("▶", "Aiguille suivante (Page suiv.)")
         self.b_suiv.clicked.connect(lambda: self._aiguille(+1))
-        for w in (self.b_prec, self.lbl_aiguille, self.b_suiv):
-            bas.addWidget(w)
-        v.addLayout(bas)
+        for w in (b_zm, self.lbl_zoom, b_zp, b_tout, sep, self.b_prec, self.lbl_aiguille, self.b_suiv):
+            h.addWidget(w)
+        self.vue.poser_barre(barre)
+        self.barre_outils = barre
         self.vue.zoom_change.connect(lambda z: self.lbl_zoom.setText(f"×{z:.1f}".replace(".", ",")))
-        return v
+        return cadre
 
     def _panneau(self):
         contenu = QWidget(objectName="panneau")
         v = QVBoxLayout(contenu)
-        v.setContentsMargins(0, 0, 4, 0)
+        v.setContentsMargins(0, 0, 6, 0)
         v.setSpacing(12)
 
-        # Verdict
-        self.carte_verdict = QFrame(objectName="carte_verdict")
-        cv_ = QVBoxLayout(self.carte_verdict)
-        cv_.setContentsMargins(16, 14, 16, 14); cv_.setSpacing(4)
-        self.lbl_verdict = souple(QLabel("", objectName="verdict", alignment=Qt.AlignCenter))
-        self.lbl_detail = souple(QLabel("", objectName="verdict_detail", alignment=Qt.AlignCenter))
-        self.lbl_detail.setWordWrap(True)
-        self.lbl_verdict.setWordWrap(True)
-        cv_.addWidget(self.lbl_verdict)
-        cv_.addWidget(self.lbl_detail)
+        # Grand verdict
+        self.carte_verdict = CarteVerdict()
         v.addWidget(self.carte_verdict)
 
-        # Étapes du mode automatique (rappel pour l'opérateur)
-        self.lbl_etapes = souple(QLabel("", objectName="etapes"))
-        self.lbl_etapes.setWordWrap(True)
-        v.addWidget(self.lbl_etapes)
+        # Étapes du cycle + photo automatique
+        c, cv_ = carte("CYCLE")
+        cv_.setSpacing(4)
+        self.etapes = Etapes()
+        cv_.addWidget(self.etapes)
+        self.chk_auto = Interrupteur("Photo automatique (recommandé)")
+        self.chk_auto.setChecked(True); self.chk_auto.setFocusPolicy(Qt.NoFocus)
+        self.chk_auto.toggled.connect(lambda _: self._etat_pret() if self.etat == "pret" else None)
+        cv_.addWidget(self.chk_auto)
+        v.addWidget(c)
 
-        # Commandes manuelles : secours si le mode automatique ne suffit pas
-        carte = QFrame(objectName="carte")
-        g = QGridLayout(carte); g.setContentsMargins(14, 12, 14, 12)
-        g.setHorizontalSpacing(8); g.setVerticalSpacing(8)
-        g.addWidget(etiquette("COMMANDES MANUELLES (SECOURS)", "titre_carte"), 0, 0, 1, 2)
-        self.b_controler = bouton("Contrôler  F5", "outil", "Forcer la photo et le contrôle maintenant")
-        self.b_autre = bouton("Autre prise  F2", "outil", "Même connecteur reposé : nouvelle photo")
-        self.b_nouveau = bouton("Nouveau  Échap", "outil", "Tout effacer et attendre une nouvelle référence")
-        self.b_excel = bouton("Excel", "outil", "Exporter les contrôles du jour dans Excel")
+        # Aiguilles une par une
+        self.lbl_info_aig = etiquette("", "info_carte")
+        c, cv_ = carte("AIGUILLES", self.lbl_info_aig)
+        self.grille = GrilleAiguilles()
+        self.grille.choisie.connect(self._aller_aiguille)
+        cv_.addWidget(self.grille)
+        v.addWidget(c)
+
+        # Compteurs du jour
+        self.b_excel = QPushButton("Excel ↗", objectName="lien")
+        self.b_excel.setCursor(Qt.PointingHandCursor); self.b_excel.setFocusPolicy(Qt.NoFocus)
+        self.b_excel.setToolTip("Exporter les contrôles du jour dans Excel")
+        self.b_excel.clicked.connect(self._excel)
+        c, cv_ = carte("AUJOURD'HUI", self.b_excel)
+        self.compteurs = Compteurs()
+        cv_.addWidget(self.compteurs)
+        v.addWidget(c)
+
+        # Commandes (secours : tout est automatique en temps normal)
+        g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(8)
+        self.b_controler = bouton("Contrôler", "F5", "Forcer la photo et le contrôle maintenant", "principal")
+        self.b_autre = bouton("Autre prise", "F2", "Même connecteur reposé : nouvelle photo")
+        self.b_nouveau = bouton("Nouveau", "Échap", "Tout effacer et attendre une nouvelle référence")
         self.b_controler.clicked.connect(self._controler_maintenant)
         self.b_autre.clicked.connect(self._autre_prise)
         self.b_nouveau.clicked.connect(self._nouveau)
-        self.b_excel.clicked.connect(self._excel)
-        g.addWidget(self.b_controler, 1, 0); g.addWidget(self.b_autre, 1, 1)
-        g.addWidget(self.b_nouveau, 2, 0); g.addWidget(self.b_excel, 2, 1)
-        self.chk_auto = QCheckBox("Photo automatique (recommandé)")
-        self.chk_auto.setChecked(True); self.chk_auto.setFocusPolicy(Qt.NoFocus)
-        self.chk_auto.toggled.connect(lambda _: self._etat_pret() if self.etat == "pret" else None)
-        g.addWidget(self.chk_auto, 3, 0, 1, 2)
-        v.addWidget(carte)
+        g.addWidget(self.b_controler, 0, 0, 1, 2)
+        g.addWidget(self.b_autre, 1, 0); g.addWidget(self.b_nouveau, 1, 1)
+        v.addLayout(g)
 
-        # Informations facultatives
-        carte = QFrame(objectName="carte")
-        g = QGridLayout(carte); g.setContentsMargins(14, 12, 14, 14)
-        g.setHorizontalSpacing(10); g.setVerticalSpacing(8)
-        g.addWidget(etiquette("INFORMATIONS (FACULTATIF)", "titre_carte"), 0, 0, 1, 2)
+        # Informations facultatives (repliées par défaut)
+        self.b_infos = QPushButton("＋  Série / lot, remarque (facultatif)", objectName="lien")
+        self.b_infos.setCursor(Qt.PointingHandCursor); self.b_infos.setFocusPolicy(Qt.NoFocus)
+        self.b_infos.clicked.connect(self._basculer_infos)
+        v.addWidget(self.b_infos, 0, Qt.AlignLeft)
+        self.carte_infos, cv_ = carte()
+        gi = QGridLayout(); gi.setHorizontalSpacing(10); gi.setVerticalSpacing(8)
         self.ed_serie = QLineEdit(objectName="champ_petit")
         self.ed_rem = QLineEdit(objectName="champ_petit")
         self.ed_serie.setPlaceholderText("si présent")
         self.ed_rem.setPlaceholderText("Entrée pour enregistrer")
         self.ed_serie.returnPressed.connect(self._enregistrer_champs)
         self.ed_rem.returnPressed.connect(self._enregistrer_champs)
-        g.addWidget(etiquette("Série / lot", "petit_titre"), 1, 0)
-        g.addWidget(self.ed_serie, 1, 1)
-        g.addWidget(etiquette("Remarque", "petit_titre"), 2, 0)
-        g.addWidget(self.ed_rem, 2, 1)
-        g.setColumnStretch(1, 1)
-        v.addWidget(carte)
-
-        # Compteurs du jour
-        carte = QFrame(objectName="carte")
-        h = QHBoxLayout(carte); h.setContentsMargins(14, 8, 14, 8); h.setSpacing(8)
-        h.addWidget(etiquette("AUJOURD'HUI", "titre_carte"))
-        h.addStretch(1)
-        self.lbl_nb_ok = QLabel("0", objectName="nb_ok")
-        self.lbl_nb_nok = QLabel("0", objectName="nb_nok")
-        h.addWidget(self.lbl_nb_ok); h.addWidget(QLabel("OK", objectName="legende"))
-        h.addSpacing(14)
-        h.addWidget(self.lbl_nb_nok); h.addWidget(QLabel("NOK", objectName="legende"))
-        v.addWidget(carte)
+        gi.addWidget(etiquette("Série / lot", "petit_titre"), 0, 0); gi.addWidget(self.ed_serie, 0, 1)
+        gi.addWidget(etiquette("Remarque", "petit_titre"), 1, 0); gi.addWidget(self.ed_rem, 1, 1)
+        gi.setColumnStretch(1, 1)
+        cv_.addLayout(gi)
+        self.carte_infos.hide()
+        v.addWidget(self.carte_infos)
 
         v.addStretch(1)
         aide = souple(QLabel("La référence reste valable pour les connecteurs suivants : scannez seulement "
-                             "quand elle change.  Image : molette = zoom, glisser = déplacer, double-clic = vue entière.",
-                             objectName="aide"))
+                             "quand elle change.  Image : molette = zoom, glisser = déplacer, "
+                             "double-clic = vue entière.", objectName="aide"))
         aide.setWordWrap(True)
         v.addWidget(aide)
 
@@ -330,6 +448,33 @@ class Fenetre(QMainWindow):
         zone.setFixedWidth(LARGEUR_PANNEAU)
         return zone
 
+    def _icone_theme(self):
+        sombre = theme.theme_actuel == "sombre"
+        self.b_theme.setText("☀" if sombre else "☾")
+        self.b_theme.setToolTip("Passer en thème clair" if sombre else "Passer en thème sombre")
+
+    def _changer_theme(self):
+        """Thème clair <-> sombre ; le choix est retenu pour le prochain lancement."""
+        theme.appliquer("clair" if theme.theme_actuel == "sombre" else "sombre")
+        self.reglages.setValue("theme", theme.theme_actuel)
+        self.setStyleSheet(feuille_style())
+        self._icone_theme()
+        self._bandeau(self.texte_bandeau, self.genre_bandeau)
+        cv = self.carte_verdict
+        self._verdict(cv.titre, cv.detail, cv.genre, cv.grand)
+        for w in self.findChildren(QWidget):
+            w.update()
+        self.ed_ref.setFocus()
+
+    def _basculer_infos(self):
+        visible = not self.carte_infos.isVisible()
+        self.carte_infos.setVisible(visible)
+        self.b_infos.setText(("−" if visible else "＋") + "  Série / lot, remarque (facultatif)")
+        if visible:
+            self.ed_serie.setFocus()
+        else:
+            self.ed_ref.setFocus()
+
     def _raccourcis(self):
         QShortcut(Qt.Key_F5, self, activated=self._controler_maintenant)
         QShortcut(Qt.Key_F2, self, activated=self._autre_prise)
@@ -339,25 +484,27 @@ class Fenetre(QMainWindow):
 
     # ------------------------------------------------------------------ affichage
     def _heure(self):
-        t = datetime.now().strftime("%d/%m/%Y  ·  %H:%M:%S")
-        self.lbl_sous_titre.setText(f"{self.nom_poste}  ·  {t}" if self.nom_poste else t)
+        maintenant = datetime.now()
+        self.lbl_heure.setText(maintenant.strftime("%H:%M:%S"))
+        self.lbl_date.setText(maintenant.strftime("%d/%m/%Y"))
 
-    def _bandeau(self, texte, couleur="bleu"):
+    def _bandeau(self, texte, couleur="pret"):
+        genre = GENRE_BANDEAU.get(couleur, couleur)
+        self.texte_bandeau = texte
+        self.genre_bandeau = genre
+        coul = ETATS[genre][1]
         self.bandeau.setText(texte)
         self.bandeau.setToolTip(texte)
-        self.bandeau.setStyleSheet(f"background:{COULEURS[couleur]};")
+        self.bandeau.setStyleSheet(f"color:{coul};")
+        self.pastille.definir(coul, pulse=genre in ("pret", "alerte", "erreur"))
 
-    def _verdict(self, titre, detail, couleur, grand=False):
-        self.lbl_verdict.setText(titre)
-        self.lbl_detail.setText(detail)
-        self.lbl_verdict.setStyleSheet(f"font-size:{56 if grand else 24}px;")
-        self.carte_verdict.setStyleSheet(f"QFrame#carte_verdict {{ background:{COULEURS[couleur]}; }}")
+    def _verdict(self, titre, detail, genre, grand=False):
+        self.carte_verdict.definir(genre, titre, detail, ETATS[genre][0], grand)
 
     def _compteurs(self):
         lignes = self.journal.lire()
         ok = sum(1 for l in lignes if l.get("verdict") == "OK")
-        self.lbl_nb_ok.setText(str(ok))
-        self.lbl_nb_nok.setText(str(len(lignes) - ok))
+        self.compteurs.definir(ok, len(lignes) - ok)
 
     def _boutons(self):
         a_resultat = self.resultat is not None
@@ -368,21 +515,16 @@ class Fenetre(QMainWindow):
 
     def _texte_aiguille(self, texte="", couleur=""):
         self.lbl_aiguille.setText(texte)
-        self.lbl_aiguille.setStyleSheet(f"color:{couleur};" if couleur else "")
+        self.lbl_aiguille.setStyleSheet(f"font-size:13px; font-weight:700; color:{couleur or '#cbd5e1'};")
 
     def _etapes(self, n):
-        """Rappel des 4 étapes du mode automatique, l'étape en cours en gras."""
-        etapes = ["Scanner la référence", "Poser le connecteur",
-                  "Photo et contrôle automatiques", "Retirer le connecteur"]
-        lignes = []
-        for i, e in enumerate(etapes, 1):
-            if i < n:
-                lignes.append(f"<span style='color:{COULEURS['vert_texte']}'>✓ {e}</span>")
-            elif i == n:
-                lignes.append(f"<b style='color:white'>▶ {i}. {e}</b>")
-            else:
-                lignes.append(f"<span style='color:{COULEURS['texte_doux']}'>{i}. {e}</span>")
-        self.lbl_etapes.setText("<br>".join(lignes))
+        self.etapes.definir(n)
+
+    def _vider_aiguilles(self, texte="Les aiguilles s'afficheront ici après le contrôle"):
+        self.grille.vide = texte
+        self.grille.definir([])
+        self.vue.entourer()
+        self.lbl_info_aig.setText("")
 
     def _etat_attente(self):
         self.etat = "attente"
@@ -390,10 +532,12 @@ class Fenetre(QMainWindow):
         self.resultat = None
         self.mal_place = ""
         self.vue.afficher_alerte()
+        self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         self._etapes(1)
-        self._bandeau("EN ATTENTE   ·   scannez la référence du connecteur", "gris_bleu")
-        self._verdict("EN ATTENTE", "Scannez la référence du connecteur", "gris")
+        self._bandeau("En attente  ·  scannez la référence du connecteur", "attente")
+        self._verdict("Scannez la référence", "La douchette remplit le champ en haut de l'écran", "attente")
         self._texte_aiguille()
+        self._vider_aiguilles()
         self._boutons()
         self.ed_ref.setFocus()
         self.ed_ref.selectAll()
@@ -406,24 +550,27 @@ class Fenetre(QMainWindow):
         self._texte_aiguille()
         self._etapes(2)
         params = self.refs.params(self.reference)
+        nb = params.get("nb_aiguilles", "?")
+        self._vider_aiguilles(f"{nb} aiguilles attendues  ·  seuil {params['seuil_deg']:g}°".replace(".", ","))
+        self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         msg = "Posez le connecteur" if self.chk_auto.isChecked() else "Posez le connecteur puis F5"
-        detail = f"{params.get('nb_aiguilles', '?')} aiguilles   ·   seuil {params['seuil_deg']:g}°".replace(".", ",")
+        detail = f"{nb} aiguilles   ·   seuil {params['seuil_deg']:g}°".replace(".", ",")
         self.vue.afficher_alerte("PLACEZ LE CONNECTEUR CORRECTEMENT" if mal_place else "")
         if mal_place:
-            self._bandeau(f"CONNECTEUR MAL PLACÉ   ·   {self.reference}   ·   la photo sera prise dès qu'il sera bien placé",
-                          "orange")
-            self._verdict("Placez le connecteur correctement", mal_place, "orange")
+            self._bandeau(f"Connecteur mal placé  ·  {self.reference}  ·  la photo sera prise dès qu'il sera bien placé",
+                          "alerte")
+            self._verdict("Placez le connecteur correctement", mal_place, "alerte")
         elif params["connue"]:
-            suite = f"   ·   précédent : {self.precedent}" if self.precedent else ""
-            self._bandeau(f"CONTRÔLE n°{self.num_controle}   ·   prise {self.prise}   ·   {self.reference}{suite}")
-            self._verdict(msg, detail, "orange")
+            suite = f"  ·  précédent : {self.precedent}" if self.precedent else ""
+            self._bandeau(f"Contrôle n°{self.num_controle}  ·  prise {self.prise}  ·  {self.reference}{suite}", "pret")
+            self._verdict(msg, detail, "pret")
         else:
-            self._bandeau(f"RÉFÉRENCE INCONNUE : {self.reference}   ·   absente de references.yaml, "
-                          "réglages par défaut", "orange")
-            self._verdict("Réf. inconnue", f"{msg} (réglages par défaut : {detail})\n"
-                          "ou scannez une autre référence", "orange")
+            self._bandeau(f"Référence inconnue : {self.reference}  ·  absente de references.yaml, "
+                          "réglages par défaut", "alerte")
+            self._verdict("Référence inconnue", f"{msg}  (réglages par défaut : {detail})\n"
+                          "ou scannez une autre référence", "alerte")
         if self.camera_dispo is False:
-            self._verdict("Caméra absente", "Pas de photo possible : " + self.message_camera, "rouge")
+            self._verdict("Caméra absente", "Pas de photo possible : " + self.message_camera, "erreur")
         if not mal_place:
             self.vue.vue_entiere()
         self._boutons()
@@ -432,7 +579,7 @@ class Fenetre(QMainWindow):
     def _matricule_ok(self):
         if self.ed_mat.text().strip():
             return True
-        self._verdict("Matricule ?", "Saisissez votre matricule en haut de l'écran", "orange")
+        self._verdict("Matricule ?", "Saisissez votre matricule en haut de l'écran", "alerte")
         self.ed_mat.setFocus()
         return False
 
@@ -478,18 +625,21 @@ class Fenetre(QMainWindow):
         if not self.camera_dispo or not self.acq.isRunning():
             self.etat = "pret"
             self._verdict("Caméra absente", "Pas de photo possible. " + (self.message_camera or
-                          "La caméra n'est pas encore prête.") , "rouge")
-            self._bandeau("CAMÉRA NON DISPONIBLE   ·   fermez uEye Cockpit, vérifiez le câble, relancez", "rouge")
+                          "La caméra n'est pas encore prête."), "erreur")
+            self._bandeau("Caméra non disponible  ·  fermez uEye Cockpit, vérifiez le câble, relancez", "erreur")
             self._boutons()
             return
         self.etat = "controle"
         self.jeton += 1
         self.dernier_essai = time.monotonic()
         self._etapes(3)
-        self._verdict("Contrôle...", "Photo et mesure en cours  (Échap pour annuler)", "bleu")
+        self._verdict("Contrôle en cours…", "Photo et mesure  ·  Échap pour annuler", "controle")
+        self.vue.definir_etiquette("ANALYSE…", COULEURS["accent"], clignote=True)
+        self._vider_aiguilles("Mesure des aiguilles…")
         self._boutons()
         self.scene_controlee = self.vignette
-        self.acq.demander_controle(self.reference, auto=auto, jeton=self.jeton)
+        self.acq.demander_controle(self.reference, auto=auto, jeton=self.jeton,
+                                   matricule=self.ed_mat.text().strip())
         self.minuterie.start(int(self.delai_controle_s * 1000))
 
     def _annuler(self):
@@ -503,8 +653,8 @@ class Fenetre(QMainWindow):
             return
         self._annuler()
         self._verdict("ERREUR", f"Pas de réponse après {self.delai_controle_s:g} s. "
-                      "Vérifiez la caméra puis réessayez (F5).", "rouge")
-        self._bandeau("CONTRÔLE ABANDONNÉ", "rouge")
+                      "Vérifiez la caméra puis réessayez (F5).", "erreur")
+        self._bandeau("Contrôle abandonné", "erreur")
         self._boutons()
 
     def _nouveau(self):
@@ -517,7 +667,7 @@ class Fenetre(QMainWindow):
     def _enregistrer_champs(self):
         if self.id_ligne and self.journal.modifier(self.id_ligne, serie_lot=self.ed_serie.text().strip(),
                                                    remarque=self.ed_rem.text().strip()):
-            self._bandeau(self.bandeau.text().split("   ·   remarque")[0] + "   ·   remarque enregistrée", "bleu")
+            self._bandeau(self.texte_bandeau.split("  ·  remarque")[0] + "  ·  remarque enregistrée", "pret")
         self.ed_ref.setFocus(); self.ed_ref.selectAll()
 
     def _excel(self):
@@ -526,7 +676,7 @@ class Fenetre(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Excel", f"Export impossible :\n{e}")
             return
-        self._bandeau(f"Excel créé : {f}", "vert_fonce")
+        self._bandeau(f"Excel créé : {f}", "ok")
         try:
             os.startfile(str(f))
         except Exception:
@@ -537,6 +687,8 @@ class Fenetre(QMainWindow):
         self.idx_aiguille = -1
         if self.etat == "resultat":
             self._texte_aiguille("◀ ▶  voir chaque aiguille")
+            self.grille.choisir(-1)
+        self.vue.entourer()
         self.vue.vue_entiere()
 
     def _aiguille(self, pas):
@@ -545,15 +697,26 @@ class Fenetre(QMainWindow):
         aig = self.resultat["res"].aiguilles
         if not aig:
             return
-        self.idx_aiguille = (self.idx_aiguille + pas) % len(aig)
-        a = aig[self.idx_aiguille]
+        self._aller_aiguille((self.idx_aiguille + pas) % len(aig))
+
+    def _aller_aiguille(self, i):
+        """Zoom animé sur l'aiguille n° i+1 (clic sur sa pastille ou ◀ ▶)."""
+        if self.etat != "resultat" or not self.resultat:
+            return
+        aig = self.resultat["res"].aiguilles
+        if not 0 <= i < len(aig):
+            return
+        self.idx_aiguille = i
+        a = aig[i]
         h, w = self.resultat["annotee"].shape[:2]
         x = (a.base[0] + a.pointe[0]) / 2
         y = (a.base[1] + a.pointe[1]) / 2
         self.vue.centrer(x / w, y / h, max(self.vue.zoom, ZOOM_AIGUILLE))
+        self.vue.entourer(x / w, y / h, COULEURS["rouge_vif"] if a.nok else COULEURS["vert_vif"])
+        self.grille.choisir(i)
         etat = "NOK" if a.nok else "OK"
         self._texte_aiguille(f"Aiguille {self.idx_aiguille + 1}/{len(aig)} · {a.angle_deg:.1f}° {etat}".replace(".", ","),
-                             COULEURS["rouge_texte"] if a.nok else COULEURS["vert_texte"])
+                             "#f87171" if a.nok else "#4ade80")
 
     # ------------------------------------------------------------------ signaux du fil caméra
     def _sur_camera(self, ok, message):
@@ -565,7 +728,8 @@ class Fenetre(QMainWindow):
                 self._boutons()
             self.vue.afficher_message("Caméra non disponible\n\n" + message +
                                       "\n\nCorrigez puis relancez le programme.")
-            self._bandeau("CAMÉRA NON DISPONIBLE", "rouge")
+            self._bandeau("Caméra non disponible", "erreur")
+            self._verdict("Caméra absente", message, "erreur")
 
     def _sur_image_live(self, image, nettete, pose):
         self.net_live = nettete
@@ -615,8 +779,9 @@ class Fenetre(QMainWindow):
             return                      # demande déjà annulée
         self.minuterie.stop()
         self.etat = "pret" if self.reference else "attente"
-        self._verdict("ERREUR", message + "\nCorrigez puis F5, ou scannez une autre référence.", "rouge")
-        self._bandeau("ERREUR PENDANT LE CONTRÔLE", "rouge")
+        self._verdict("Erreur", message + "\nCorrigez puis F5, ou scannez une autre référence.", "erreur")
+        self._bandeau("Erreur pendant le contrôle", "erreur")
+        self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         self._boutons()
         self.ed_ref.setFocus(); self.ed_ref.selectAll()
 
@@ -630,17 +795,23 @@ class Fenetre(QMainWindow):
         res = r["res"]
         nette = r["nettete"] >= self.seuil_nette
         angle_max = max((a.angle_deg for a in res.aiguilles), default=0.0)
-        self.vue.afficher(r["annotee"])
-        self.vue.vue_entiere()
+        self.vue.afficher(r["annotee"], fondu=True)
+        self.vue.vue_entiere(anime=False)
+        self.vue.entourer()
         if res.ok:
             self._verdict("OK", f"{len(res.aiguilles)} aiguilles droites   ·   max {angle_max:.1f}°".replace(".", ","),
-                          "vert", grand=True)
+                          "ok", grand=True)
         else:
-            self._verdict("NOK", res.motif, "rouge", grand=True)
-        self._bandeau(f"CONTRÔLE n°{self.num_controle}   ·   prise {self.prise} enregistrée   ·   "
-                      f"{'images nettes' if nette else 'image floue'}   ·   {r['reference']}"
+            self._verdict("NOK", res.motif, "nok", grand=True)
+        self.vue.definir_etiquette(f"PHOTO CONTRÔLÉE  ·  {'OK' if res.ok else 'NOK'}",
+                                   COULEURS["vert_vif"] if res.ok else COULEURS["rouge_vif"])
+        self.grille.definir([(a.angle_deg, a.nok) for a in res.aiguilles])
+        self.lbl_info_aig.setText(f"{len(res.aiguilles)} vues  ·  {res.nb_nok} NOK  ·  seuil {res.seuil_deg:g}°"
+                                  .replace(".", ","))
+        self._bandeau(f"Contrôle n°{self.num_controle}  ·  prise {self.prise} enregistrée  ·  "
+                      f"{'image nette' if nette else 'image floue'}  ·  {r['reference']}"
                       f"{'' if r['params'].get('connue', True) else '  (réf. inconnue, réglages par défaut)'}",
-                      "bleu" if nette else "orange")
+                      ("ok" if res.ok else "nok") if nette else "alerte")
         self._texte_aiguille("◀ ▶  voir chaque aiguille")
         self.vue.afficher_alerte()
         self.mal_place = ""
@@ -652,7 +823,9 @@ class Fenetre(QMainWindow):
             remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK", motif=res.motif,
             nb_aiguilles=len(res.aiguilles), nb_nok=res.nb_nok, nb_manquantes=res.nb_manquantes,
             angle_max_deg=f"{angle_max:.2f}", seuil_deg=res.seuil_deg, nettete=f"{r['nettete']:.0f}",
-            image_annotee=r["fichier"]))
+            aiguilles_defaut=", ".join(f"n°{i} ({a.angle_deg:.1f}°)".replace(".", ",")
+                                       for i, a in enumerate(res.aiguilles, 1) if a.nok),
+            image_annotee=r["fichier"], image_brute=r.get("fichier_brut", "")))
         self._compteurs()
         self._boutons()
         self.ed_ref.setFocus(); self.ed_ref.selectAll()   # prêt pour le scan suivant
@@ -669,6 +842,11 @@ def main(argv=None):
     ap.add_argument("--reference", help="référence pré-remplie")
     ap.add_argument("--matricule", help="matricule pré-rempli")
     ap.add_argument("--fenetre", action="store_true", help="ne pas ouvrir en plein écran")
+    ap.add_argument("--pause", type=float, default=0.0,
+                    help="simulation : secondes pendant lesquelles chaque photo reste « posée »")
+    ap.add_argument("--theme", choices=["sombre", "clair"], help="thème de l'écran (sinon le dernier choisi)")
+    ap.add_argument("--essai", action="store_true",
+                    help="archiver dans resultats_essai\\ au lieu de resultats\\")
     a = ap.parse_args(argv)
 
     # Écrans à 125 % / 150 % : garder l'échelle exacte de Windows (sinon Qt arrondit à 200 %)
@@ -689,4 +867,7 @@ def main(argv=None):
         f.ed_ref.setFocus()
     else:
         f.ed_mat.setFocus()
+    if a.essai and a.matricule and a.reference:
+        # mode essai : la référence pré-remplie est validée tout de suite (comme un scan)
+        QTimer.singleShot(1500, f._sur_scan)
     return app.exec_()

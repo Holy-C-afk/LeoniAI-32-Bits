@@ -8,11 +8,12 @@ Poste de contrôle : le connecteur arrive de la machine précédente, on **lit l
 inspection_aiguilles/
 ├── README.md               ce guide
 ├── requirements.txt        bibliothèques Python
-├── installer.bat           installation (une fois)
-├── lancer_poste.bat        lance le poste de contrôle
-├── demo.bat                démo sans caméra ni modèle
-├── lancer_interface.bat    lance l'interface graphique du poste (Qt 5)
-├── demo_interface.bat      démo de l'interface sans caméra ni modèle
+├── POSTE_CONTROLE.bat      LANCEUR OFFICIEL : interface du poste avec la caméra
+├── TEST_SANS_CAMERA.bat    essai de l'interface sans caméra (photos de essai_photos\, vrai modèle)
+├── Contrôle aiguilles.lnk  raccourci vers POSTE_CONTROLE.bat (avec l'icône), à copier sur le bureau
+├── autres_lanceurs\        installer.bat (installation, une fois), lancer_poste.bat (ancien poste
+│                           en fenêtre simple), demo.bat et demo_interface.bat (démos sans modèle),
+│                           preparer_cle_usb.bat + installer_hors_ligne.bat (installation du poste sans internet)
 ├── config/
 │   ├── station.yaml        réglages du poste : caméra, lecture de référence, dossiers
 │   └── references.yaml     paramètres par référence : nb d'aiguilles, pas, longueur, seuil
@@ -42,15 +43,23 @@ inspection_aiguilles/
 ```
 
 ## 2. Installation (une seule fois, sur le poste et sur le PC perso)
-1. Installer **Python 3.10 à 3.12** (python.org, cocher « Add to PATH »).
+
+### Poste usine sans internet (clé USB)
+1. **Sur le PC perso** (avec internet) : double-cliquer `autres_lanceurs\preparer_cle_usb.bat`. Il crée `cle_usb\LeoniMl\` : le programme, `models\best.pt`, Python 3.14 et toutes les bibliothèques (environ 1 Go, dans `paquets\`).
+2. Copier le dossier `cle_usb\LeoniMl` sur la clé USB, puis au poste le coller dans `C:\`.
+3. **Au poste** : double-cliquer `C:\LeoniMl\autres_lanceurs\installer_hors_ligne.bat`. Il installe Python si besoin, les bibliothèques sans réseau, et crée le raccourci « Controle aiguilles » sur le bureau.
+4. Régler la caméra dans `config\station.yaml` (`type: webcam` si la caméra marche avec MicroCapture Plus), fermer MicroCapture Plus, lancer le raccourci.
+
+### PC avec internet
+1. Installer **Python 3.14** (python.org, cocher « Add to PATH »).
 2. Le logiciel IDS (uEye Cockpit) est déjà installé : rien d'autre côté caméra.
-3. Double-cliquer **`installer.bat`**.
-4. Double-cliquer **`demo.bat`** : une image avec le verdict OK doit s'afficher, et un dossier `resultats\` apparaît.
+3. Double-cliquer **`autres_lanceurs\installer.bat`**.
+4. Double-cliquer **`autres_lanceurs\demo.bat`** (ou `TEST_SANS_CAMERA.bat` pour l'interface complète) : une image avec le verdict OK doit s'afficher, et un dossier `resultats\` apparaît.
 
 ## 3. Comment on travaille, étape par étape
 
 Deux PC :
-- **Poste usine** (sans réseau) : caméra, prise des photos avec **MicroCapture**, contrôle en production (`lancer_poste.bat`).
+- **Poste usine** (sans réseau) : caméra, prise des photos avec **MicroCapture**, contrôle en production (`POSTE_CONTROLE.bat`).
 - **PC perso** : annotation sur Roboflow et entraînement du modèle.
 Les fichiers passent de l'un à l'autre par **clé USB**.
 
@@ -90,7 +99,7 @@ Objectif : **0 défaut raté**, et peu de faux rejets.
 - Copier sur la clé USB le nouveau `models\best.pt` (et le code si `aiguilles\`, `config\` ou les `.bat` ont changé), puis le coller dans le dossier du projet sur le poste usine.
 
 ### Étape G — Production
-- Fermer uEye Cockpit, double-cliquer **`lancer_poste.bat`**.
+- Fermer uEye Cockpit, double-cliquer **`POSTE_CONTROLE.bat`** (ou le raccourci « Contrôle aiguilles »).
 - La fenêtre montre la caméra en direct avec « Scannez l'étiquette ». Pour chaque connecteur : scanner l'étiquette (ou taper la référence + Entrée) → la photo est prise → verdict affiché → une touche pour passer au suivant (`q` pour quitter).
 - Une référence absente de `references.yaml` est contrôlée avec les paramètres `defaut` (un avertissement s'affiche).
 - Tout est archivé :
@@ -102,17 +111,19 @@ resultats\2026-12-04\OK\REF_....json        angle de chaque aiguille
 resultats\2026-12-04\NOK\...
 ```
 
-#### Avec l'interface graphique (`lancer_interface.bat`)
+#### Avec l'interface graphique (`POSTE_CONTROLE.bat`)
 - Saisir son **matricule** (une fois), puis **scanner la référence** : la douchette remplit le champ Référence et valide.
 - **Poser le connecteur** : tout est automatique. Dès que l'image est immobile, la photo est prise et contrôlée.
   - Connecteur **mal placé** (décentré, aiguilles coupées au bord, ou moins de la moitié des aiguilles visibles) : rien n'est enregistré, le message **« PLACEZ LE CONNECTEUR CORRECTEMENT »** s'affiche sur l'image, et le contrôle repart tout seul dès qu'il est bien placé.
   - **Retirer le connecteur** et poser le suivant : il est contrôlé automatiquement avec la même référence. Ne scanner que quand la référence change.
   - Les boutons (Contrôler F5, Autre prise F2, Nouveau Échap) sont des **commandes de secours**.
 - Le verdict **OK** (vert) / **NOK** (rouge) s'affiche en grand avec l'image annotée (vert = aiguille droite, rouge = inclinée au-delà du seuil de `references.yaml`).
-- **◀ / ▶** sous l'image (ou Page préc. / Page suiv.) : zoom sur chaque aiguille avec son angle. Molette = zoom, glisser = déplacer, double-clic = vue entière.
+- Carte **Aiguilles** à droite : une pastille par aiguille avec son angle (vert = droite, rouge = inclinée). **Cliquer une pastille** (ou ◀ / ▶ sur la barre en bas de l'image, ou Page préc. / Page suiv.) zoome sur cette aiguille et l'entoure. Molette = zoom, glisser = déplacer, double-clic = vue entière.
+- Bouton **☀ / ☾** en haut à droite : thème clair (par défaut) ou sombre noir (le choix est retenu). Option `--theme clair` ou `--theme sombre` au lancement.
 - **Autre prise** (F2) : même connecteur reposé, nouvelle photo. **Nouveau** (Échap) : tout effacer.
 - N° de série / lot et remarque : facultatifs, Entrée pour les enregistrer sur le dernier contrôle.
-- **Excel** : crée `resultats\excel\controles_AAAA-MM-JJ.xlsx` (contrôles du jour + résumé) et l'ouvre. Le journal de l'interface est dans `resultats\interface\AAAA-MM-JJ.csv`.
+- **Chaque contrôle OK ou NOK est archivé** : image brute (`_brut.png`), image annotée (`_annote.jpg`) et détail (`.json`) dans `resultats\AAAA-MM-JJ\OK` ou `NOK`, nommés `REFERENCE_Mmatricule_date_heure`. Un connecteur mal placé n'est pas archivé (pas de contrôle).
+- **Excel** : crée `resultats\excel\controles_AAAA-MM-JJ.xlsx` et l'ouvre : une ligne par contrôle avec la miniature de l'image annotée, les aiguilles en défaut et leur angle, des liens « Ouvrir » vers l'image annotée et l'image brute, et une feuille Résumé. Le journal de l'interface est dans `resultats\interface\AAAA-MM-JJ.csv`.
 - Réglages facultatifs (section `interface:` de `station.yaml`, valeurs par défaut sinon) : `seuil_changement` (4.0, image changée = autre connecteur), `seuil_nette` (15, en dessous « image floue »), `mouvement_max` (2.5), `stable_s` (0.6 s d'immobilité avant la photo), `delai_controle_s` (60 s : au-delà, le contrôle est abandonné et l'écran redevient utilisable), `ratio_aiguilles_min` (0.5 : moins de la moitié des aiguilles vues = mal placé), `marge_bord` (0.02 : aiguille à moins de 2 % du bord = coupée), `reessai_mal_place_s` (2 s entre deux essais quand le connecteur est mal placé).
 
 - Les images archivées (surtout les NOK) servent à **améliorer le modèle** : les les copier sur la clé USB, les annoter et réentraîner sur le PC perso (retour à l'étape C), puis redéployer (étape F).

@@ -6,6 +6,7 @@
   dossier : rejoue les images d'un dossier (tester tout le poste sans caméra)
 Une seule application à la fois peut ouvrir une caméra IDS : fermez uEye Cockpit avant.
 """
+import time
 import os
 from pathlib import Path
 import cv2
@@ -106,16 +107,26 @@ class CameraWebcam:
 
 
 class CameraDossier:
-    """Simulation : renvoie les images d'un dossier une par une (en boucle)."""
+    """Simulation : renvoie les images d'un dossier une par une (en boucle).
+    pause_s > 0 : chaque image est renvoyée pendant pause_s secondes avant la suivante,
+    comme un connecteur posé sous la caméra puis remplacé (test de l'interface sans caméra)."""
 
-    def __init__(self, dossier):
+    def __init__(self, dossier, pause_s=0.0):
         ext = {".jpg", ".jpeg", ".png", ".bmp"}
         self.fichiers = sorted(p for p in Path(dossier).iterdir() if p.suffix.lower() in ext)
         if not self.fichiers:
             raise RuntimeError(f"Aucune image dans {dossier}")
         self.i = 0
+        self.pause_s = float(pause_s or 0)
+        self._debut, self._img = None, None
 
     def lire(self):
+        if self.pause_s > 0:
+            maintenant = time.monotonic()
+            if self._img is None or maintenant - self._debut >= self.pause_s:
+                f = self.fichiers[self.i % len(self.fichiers)]; self.i += 1
+                self._img, self._debut = cv2.imread(str(f)), maintenant
+            return self._img.copy()
         f = self.fichiers[self.i % len(self.fichiers)]; self.i += 1
         return cv2.imread(str(f))
 
@@ -133,7 +144,7 @@ def ouvrir(cfg):
     if t == "webcam":
         return CameraWebcam(cfg.get("index", 0))
     if t == "dossier":
-        return CameraDossier(cfg["dossier"])
+        return CameraDossier(cfg["dossier"], cfg.get("pause_s", 0))
     raise ValueError(f"type de caméra inconnu : {t}")
 
 

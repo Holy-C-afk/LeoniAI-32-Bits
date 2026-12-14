@@ -19,7 +19,22 @@ models/*
 *.onnx
 
 # Fichiers locaux
-CLAUDE.md
-.claude/
 *.log
 Thumbs.db
+
+# Installation hors ligne (générée)
+cle_usb/
+paquets/
+
+# Résultats d'essai, photos, captures et sauvegardes (données locales)
+resultats_essai/
+essai_photos/*
+!essai_photos/.gitkeep
+pre_annotation/apercus/
+rapport_modele/images/
+rapport_modele/nouvelles_photos/
+colab/*.zip
+captures_interface/
+sauvegardes/
+requirements_poste.txt
+*.lnk

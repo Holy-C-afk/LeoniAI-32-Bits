@@ -64,6 +64,45 @@ def _trier(pins):
     return [pins[i] for i in ordre]
 
 
+def _recaler_bases(pins):
+    """Les bases sont sur une grille régulière (rangées droites, pas constant).
+    Sur une aiguille très pliée, le modèle peut poser la base sur la partie pliée
+    (loin de sa vraie place) : l'aiguille paraît alors droite. On remet une telle
+    base à sa place attendue dans la rangée. `pins` doit être trié (_trier)."""
+    if len(pins) < 4:
+        return pins
+    B = np.array([p[0] for p in pins], float)
+    d = np.sqrt(((B[:, None] - B[None]) ** 2).sum(-1)); np.fill_diagonal(d, np.inf)
+    pas = float(np.median(d.min(1)))
+    tol = 0.12 * pas
+    # rangées : on coupe là où l'écart vertical entre bases triées dépasse 0,6 pas
+    ordre = np.argsort(B[:, 1])
+    rangee = np.empty(len(B), int)
+    rangee[ordre] = np.r_[0, np.cumsum(np.diff(B[ordre, 1]) > 0.6 * pas)]
+    out = list(pins)
+    for r in np.unique(rangee):
+        idx = np.where(rangee == r)[0]
+        if len(idx) < 4:
+            continue
+        idx = idx[np.argsort(B[idx, 0])]
+        x, y = B[idx, 0], B[idx, 1]
+        bon = np.ones(len(idx), bool)
+        for _ in range(3):  # droite y = a + b*x ajustée sans les bases suspectes
+            a = np.polyfit(x[bon], y[bon], 1)
+            e = np.abs(y - np.polyval(a, x))
+            bon = e <= max(3 * np.median(e), 0.04 * pas)
+        for j in np.where(e > tol)[0]:
+            g = [k for k in (j - 1, j + 1) if 0 <= k < len(idx) and bon[k]]
+            if len(g) == 2:
+                nx = (x[g[0]] + x[g[1]]) / 2
+            elif g:
+                nx = x[g[0]] + (pas if g[0] < j else -pas)
+            else:
+                continue
+            out[idx[j]] = ((float(nx), float(np.polyval(a, nx))), pins[idx[j]][1])
+    return out
+
+
 def mesurer_face(pins, seuil_deg, pas_mm, longueur_mm, nb_attendu=0, compenser=True):
     """Vue de face (caméra dans l'axe des aiguilles).
 
@@ -72,7 +111,7 @@ def mesurer_face(pins, seuil_deg, pas_mm, longueur_mm, nb_attendu=0, compenser=T
     le connecteur (caméra pas parfaitement dans l'axe) est retirée par un
     ajustement linéaire d = c0 + c1*x + c2*y ; on garde l'écart propre à chaque aiguille.
     """
-    pins = _trier(pins)
+    pins = _recaler_bases(_trier(pins))
     res = Resultat(nb_attendu=nb_attendu, seuil_deg=seuil_deg)
     if not pins:
         return res
