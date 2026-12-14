@@ -2,7 +2,7 @@
 nom_poste: "Poste aiguilles"
 
 camera:
-  type: ueye            # ueye (uEye Cockpit installé) | ids (IDS peak) | webcam | dossier (simulation)
+  type: webcam          # webcam (MicroCapture Plus) | ueye (uEye Cockpit installé) | ids (IDS peak) | dossier (simulation)
   index: 0              # webcam uniquement
   exposition_us: null   # null = exposition automatique, sinon ex. 20000
   dossier: null         # type "dossier" : dossier d'images rejouées pour tester sans caméra
