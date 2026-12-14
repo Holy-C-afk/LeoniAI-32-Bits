@@ -30,7 +30,7 @@ from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLa
 
 from aiguilles.config import References, charger_yaml, chemin
 from aiguilles.detecteur import DetecteurPoints
-from aiguilles.reference import nettoyer
+from aiguilles.reference import decouper_etiquette, nettoyer
 from aiguilles.stockage import Archive
 
 from .acquisition import Acquisition
@@ -38,7 +38,7 @@ from .journal import Journal
 from . import theme
 from .theme import COULEURS, ETATS, feuille_style
 from .vue_image import VueImage
-from .widgets import CarteVerdict, Compteurs, Etapes, GrilleAiguilles, Interrupteur, Pastille
+from .widgets import CarteVerdict, Compteurs, Etapes, Faisceau, GrilleAiguilles, Interrupteur, Pastille
 
 ZOOM_AIGUILLE = 5.0
 LARGEUR_PANNEAU = 380
@@ -215,6 +215,8 @@ class Fenetre(QMainWindow):
         self.texte_bandeau = ""
         self.reessai_s = float(cfg_ui.get("reessai_mal_place_s", 2.0))
         # sans douchette : référence utilisée d'office, la photo part dès qu'un connecteur est posé
+        self.nb_connecteurs = int(cfg_ui.get("nb_connecteurs", 6))   # par faisceau, si absent de references.yaml
+        self.fx = None                 # faisceau en cours : référence, compteur, n, courant, verdicts
         self.avec_matricule = bool(cfg_ui.get("matricule", False))   # pas de matricule au poste
         self.ref_auto = "" if args.simulation else str(cfg_ui.get("reference_auto") or "").strip()
 
@@ -304,7 +306,7 @@ class Fenetre(QMainWindow):
         h.addWidget(self.bloc_titre)
         h.addSpacing(10)
 
-        boite_ref = BoiteChamp("RÉFÉRENCE DU CONNECTEUR", "champ_ref", "Scannez l'étiquette…")
+        boite_ref = BoiteChamp("ÉTIQUETTE DU FAISCEAU", "champ_ref", "Scannez l'étiquette…")
         self.ed_ref = boite_ref.champ
         self.ed_ref.returnPressed.connect(self._sur_scan)
         boite_ref.setMinimumWidth(300)
@@ -384,6 +386,15 @@ class Fenetre(QMainWindow):
         v.setContentsMargins(0, 0, 6, 0)
         v.setSpacing(12)
 
+        # Faisceau : une case par connecteur
+        self.lbl_info_fx = etiquette("", "info_carte"); self.lbl_info_fx.setMinimumWidth(0)
+        c, cv_ = carte("FAISCEAU", self.lbl_info_fx)
+        self.vue_fx = Faisceau()
+        cv_.addWidget(self.vue_fx)
+        self.lbl_fx = souple(etiquette("", "aide")); self.lbl_fx.setWordWrap(True)
+        cv_.addWidget(self.lbl_fx)
+        v.addWidget(c)
+
         # Étapes du cycle + photo automatique
         c, cv_ = carte("CYCLE")
         cv_.setSpacing(4)
@@ -434,8 +445,8 @@ class Fenetre(QMainWindow):
         v.addWidget(self.carte_infos)
 
         v.addStretch(1)
-        aide = souple(QLabel("La référence reste valable pour les connecteurs suivants : scannez seulement "
-                             "quand elle change.  Image : molette = zoom, glisser = déplacer, "
+        aide = souple(QLabel("Scannez l'étiquette du faisceau, puis posez ses connecteurs un par un : "
+                             "chaque connecteur a son verdict, puis le faisceau a le sien.  Image : molette = zoom, glisser = déplacer, "
                              "double-clic = vue entière.", objectName="aide"))
         aide.setWordWrap(True)
         v.addWidget(aide)
@@ -599,6 +610,7 @@ class Fenetre(QMainWindow):
         self.lbl_info_aig.setText("")
 
     def _etat_attente(self):
+        self._fermer_faisceau()
         self.etat = "attente"
         self.reference = ""
         self.resultat = None
@@ -606,8 +618,9 @@ class Fenetre(QMainWindow):
         self.vue.afficher_alerte()
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         self._etapes(1)
-        self._bandeau("En attente  ·  scannez la référence du connecteur", "attente")
-        self._verdict("Scannez la référence", "La douchette remplit le champ en haut de l'écran", "attente")
+        self._bandeau("En attente  ·  scannez l'étiquette du faisceau", "attente")
+        self._verdict("Scannez l'étiquette", "Étiquette du faisceau : référence et compteur", "attente")
+        self._maj_faisceau()
         self._texte_aiguille()
         self._vider_aiguilles()
         self._boutons()
@@ -620,6 +633,7 @@ class Fenetre(QMainWindow):
         """Pas de référence à scanner : on part directement sur la référence automatique."""
         self.ed_ref.setText(self.ref_auto)
         self.reference = self.ref_auto
+        self._nouveau_faisceau(self.ref_auto, "")
         self.num_controle += 1
         self.prise = 1
         self.id_ligne = None
@@ -637,7 +651,8 @@ class Fenetre(QMainWindow):
         nb = params.get("nb_aiguilles", "?")
         self._vider_aiguilles(f"{nb} aiguilles attendues  ·  seuil {params['seuil_deg']:g}°".replace(".", ","))
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
-        msg = "Posez le connecteur" if self.chk_auto.isChecked() else "Posez le connecteur puis F5"
+        num = f" {self.fx['courant']}/{self.fx['n']}" if self.fx else ""
+        msg = f"Posez le connecteur{num}" + ("" if self.chk_auto.isChecked() else " puis F5")
         detail = f"{nb} aiguilles   ·   seuil {params['seuil_deg']:g}°".replace(".", ",")
         self.vue.afficher_alerte("PLACEZ LE CONNECTEUR CORRECTEMENT" if mal_place else "")
         if mal_place:
@@ -646,7 +661,7 @@ class Fenetre(QMainWindow):
             self._verdict("Placez le connecteur correctement", mal_place, "alerte")
         elif params["connue"]:
             suite = f"  ·  précédent : {self.precedent}" if self.precedent else ""
-            self._bandeau(f"Contrôle n°{self.num_controle}  ·  prise {self.prise}  ·  {self.reference}{suite}", "pret")
+            self._bandeau(f"{self._nom_faisceau()}  ·  connecteur{num}  ·  prise {self.prise}{suite}", "pret")
             self._verdict(msg, detail, "pret")
         else:
             self._bandeau(f"Référence inconnue : {self.reference}  ·  absente de references.yaml, "
@@ -658,6 +673,62 @@ class Fenetre(QMainWindow):
         if not mal_place:
             self.vue.vue_entiere()
         self._boutons()
+        self._maj_faisceau()
+
+    # ------------------------------------------------------------------ faisceau
+    def _nouveau_faisceau(self, reference, compteur):
+        self._fermer_faisceau()
+        n = self.refs.params(reference).get("nb_connecteurs", self.nb_connecteurs)
+        self.fx = dict(reference=reference, compteur=compteur, n=max(1, int(n)), courant=1,
+                       verdicts={}, id_ligne=None)
+        self._maj_faisceau()
+
+    def _faisceau_fini(self):
+        return bool(self.fx) and len(self.fx["verdicts"]) >= self.fx["n"]
+
+    def _nom_faisceau(self):
+        if not self.fx:
+            return self.reference
+        return f"{self.fx['reference']}" + (f"  n°{self.fx['compteur']}" if self.fx["compteur"] else "")
+
+    def _connecteur_suivant(self):
+        self.fx["courant"] = min(self.fx["n"], self.fx["courant"] + 1)
+        self.num_controle += 1
+        self.prise = 1
+        self.id_ligne = None
+        self.ed_serie.clear(); self.ed_rem.clear()
+        self._etat_pret()
+
+    def _fermer_faisceau(self):
+        """Faisceau abandonné avant la fin (nouvelle étiquette, Nouveau) : noté INCOMPLET au journal."""
+        fx, self.fx = self.fx, None
+        if fx and fx["verdicts"] and fx["id_ligne"] is None:
+            self._enregistrer_faisceau(fx, "INCOMPLET")
+
+    def _enregistrer_faisceau(self, fx, verdict):
+        v = fx["verdicts"]
+        fx["id_ligne"] = self.journal.faisceau(dict(
+            poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"], nb_connecteurs=fx["n"],
+            nb_ok=sum(1 for x in v.values() if x), nb_nok=sum(1 for x in v.values() if not x), verdict=verdict,
+            connecteurs_nok=", ".join(f"n°{k}" for k in sorted(v) if not v[k])), fx["id_ligne"])
+
+    def _maj_faisceau(self):
+        fx = self.fx
+        if not fx:
+            self.vue_fx.definir(0, 0, {})
+            self.lbl_info_fx.setText("")
+            self.lbl_fx.setText("Le faisceau commence au scan de son étiquette")
+            return
+        self.vue_fx.definir(fx["n"], 0 if self._faisceau_fini() and self.etat == "resultat" else fx["courant"],
+                            fx["verdicts"])
+        self.lbl_info_fx.setText(f"{len(fx['verdicts'])}/{fx['n']}")
+        nok = [k for k in sorted(fx["verdicts"]) if not fx["verdicts"][k]]
+        if self._faisceau_fini():
+            etat = "FAISCEAU NOK" if nok else "FAISCEAU OK"
+        else:
+            etat = f"connecteur {fx['courant']} sur {fx['n']}"
+        self.lbl_fx.setText(f"{self._nom_faisceau()}  ·  {etat}"
+                            + (f"  ·  NOK : {', '.join(f'n°{k}' for k in nok)}" if nok else ""))
 
     # ------------------------------------------------------------------ actions
     def _matricule_ok(self):
@@ -668,8 +739,8 @@ class Fenetre(QMainWindow):
         return False
 
     def _sur_scan(self):
-        ref = nettoyer(self.ed_ref.text())
-        self.ed_ref.setText(ref)
+        ref, compteur = decouper_etiquette(self.ed_ref.text(), [k for k in self.refs.data if k != "defaut"])
+        self.ed_ref.setText(f"{ref}  {compteur}".strip())
         if not ref:
             return
         if not self._matricule_ok():
@@ -677,6 +748,7 @@ class Fenetre(QMainWindow):
         if self.etat == "controle":     # nouvelle référence : la demande en cours est abandonnée
             self._annuler()
         self.reference = ref
+        self._nouveau_faisceau(ref, compteur)
         self.num_controle += 1
         self.prise = 1
         self.id_ligne = None
@@ -699,9 +771,12 @@ class Fenetre(QMainWindow):
             if self.ed_ref.text().strip():
                 self._sur_scan()
             return
-        if self.etat == "resultat":       # même connecteur : nouvelle prise
-            self.prise += 1
-            self.id_ligne = None
+        if self.etat == "resultat":
+            if self.fx and not self._faisceau_fini():     # connecteur suivant
+                self._connecteur_suivant()
+            else:                                         # même connecteur : nouvelle prise
+                self.prise += 1
+                self.id_ligne = None
         if self.etat != "controle" and self._matricule_ok():
             self._lancer(auto=False)
 
@@ -853,12 +928,14 @@ class Fenetre(QMainWindow):
             if self._scene_nouvelle() or reessai:
                 self._lancer(auto=True)
         elif self.etat == "resultat" and self._scene_nouvelle():
-            # l'image a changé : connecteur retiré ou suivant posé -> nouveau contrôle, même référence
-            self.num_controle += 1
-            self.prise = 1
-            self.id_ligne = None
-            self.ed_serie.clear(); self.ed_rem.clear()
-            self._etat_pret()
+            # l'image a changé : connecteur retiré ou suivant posé
+            if self.fx and self._faisceau_fini():
+                if not self.ref_auto:
+                    self._etat_attente()          # faisceau terminé : on attend l'étiquette du suivant
+                    return
+                self._passer_ref_auto()           # sans étiquette : faisceau suivant tout de suite
+            else:
+                self._connecteur_suivant()
             self._lancer(auto=True)
 
     def _scene_nouvelle(self):
@@ -907,20 +984,36 @@ class Fenetre(QMainWindow):
         self.vue.afficher(r["annotee"], fondu=True)
         self.vue.vue_entiere(anime=False)
         self.vue.entourer()
-        if res.ok:
-            self._verdict("OK", f"{len(res.aiguilles)} aiguilles droites   ·   max {angle_max:.1f}°".replace(".", ","),
-                          "ok", grand=True)
+        fx = self.fx
+        if fx:
+            fx["verdicts"][fx["courant"]] = bool(res.ok)
+        num = f"Connecteur {fx['courant']}/{fx['n']}" if fx else ""
+        detail = (f"{len(res.aiguilles)} aiguilles droites   ·   max {angle_max:.1f}°".replace(".", ",")
+                  if res.ok else res.motif)
+        if fx and self._faisceau_fini():
+            # dernier connecteur : verdict du faisceau entier (NOK dès qu'un connecteur est NOK)
+            nok = [k for k in sorted(fx["verdicts"]) if not fx["verdicts"][k]]
+            self._enregistrer_faisceau(fx, "NOK" if nok else "OK")
+            self._verdict("FAISCEAU NOK" if nok else "FAISCEAU OK",
+                          f"{num} : {'OK' if res.ok else 'NOK'}\n"
+                          + (f"Connecteurs NOK : {', '.join(f'n°{k}' for k in nok)}" if nok
+                             else f"Les {fx['n']} connecteurs sont OK"),
+                          "nok" if nok else "ok", grand=True)
+        elif res.ok:
+            self._verdict("OK", (num + "   ·   " if num else "") + detail, "ok", grand=True)
         else:
-            self._verdict("NOK", res.motif, "nok", grand=True)
+            self._verdict("NOK", (num + " : " if num else "") + detail, "nok", grand=True)
         self.vue.definir_etiquette(f"PHOTO CONTRÔLÉE  ·  {'OK' if res.ok else 'NOK'}",
                                    COULEURS["vert_vif"] if res.ok else COULEURS["rouge_vif"])
         self.grille.definir([(a.angle_deg, a.nok) for a in res.aiguilles])
         self.lbl_info_aig.setText(f"{len(res.aiguilles)} vues  ·  {res.nb_nok} NOK  ·  seuil {res.seuil_deg:g}°"
                                   .replace(".", ","))
-        self._bandeau(f"Contrôle n°{self.num_controle}  ·  prise {self.prise} enregistrée  ·  "
-                      f"{'image nette' if nette else 'image floue'}  ·  {r['reference']}"
-                      f"{'' if r['params'].get('connue', True) else '  (réf. inconnue, réglages par défaut)'}",
-                      ("ok" if res.ok else "nok") if nette else "alerte")
+        self._bandeau(f"{self._nom_faisceau()}  ·  {num or 'contrôle n°' + str(self.num_controle)}  ·  "
+                      f"prise {self.prise} enregistrée  ·  "
+                      f"{'image nette' if nette else 'image floue'}"
+                      f"{'' if r['params'].get('connue', True) else '  ·  réf. inconnue, réglages par défaut'}",
+                      ("ok" if (all(fx["verdicts"].values()) if fx and self._faisceau_fini() else res.ok)
+                       else "nok") if nette else "alerte")
         self._texte_aiguille("◀ ▶  voir chaque aiguille")
         self.vue.afficher_alerte()
         self.mal_place = ""
@@ -928,6 +1021,7 @@ class Fenetre(QMainWindow):
         self._etapes(4)
         self.id_ligne = self.journal.ajouter(dict(
             poste=self.nom_poste, matricule=self.ed_mat.text().strip(), reference=r["reference"],
+            compteur=fx["compteur"] if fx else "", connecteur=f"{fx['courant']}/{fx['n']}" if fx else "",
             controle_n=self.num_controle, prise=self.prise, serie_lot=self.ed_serie.text().strip(),
             remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK", motif=res.motif,
             nb_aiguilles=len(res.aiguilles), nb_nok=res.nb_nok, nb_manquantes=res.nb_manquantes,
@@ -936,6 +1030,7 @@ class Fenetre(QMainWindow):
                                        for i, a in enumerate(res.aiguilles, 1) if a.nok),
             image_annotee=r["fichier"], image_brute=r.get("fichier_brut", "")))
         self._compteurs()
+        self._maj_faisceau()
         self._boutons()
         self.ed_ref.setFocus(); self.ed_ref.selectAll()   # prêt pour le scan suivant
 

@@ -34,4 +34,5 @@ interface:
   # La photo est prise dès qu'un connecteur est posé, sans scan ni matricule.
   # Mettre null pour revenir au scan de la référence.
   reference_auto: defaut
+  nb_connecteurs: 6      # connecteurs par faisceau (sauf si nb_connecteurs est donné dans references.yaml)
   matricule: false       # true = l'opérateur doit saisir son matricule

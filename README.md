@@ -114,6 +114,7 @@ resultats\2026-12-04\NOK\...
 
 #### Avec l'interface graphique (`POSTE_CONTROLE.bat`)
 - Saisir son **matricule** (une fois), puis **scanner la référence** : la douchette remplit le champ Référence et valide.
+- **Faisceau** : on scanne l'étiquette du faisceau (référence + compteur, ex. `REF123 0042`), puis on pose ses connecteurs un par un (6 par défaut : `nb_connecteurs` dans la section `interface` de `config\station.yaml`, ou par référence dans `references.yaml`). Chaque connecteur a son OK/NOK ; après le dernier, l'écran affiche **FAISCEAU OK** ou **FAISCEAU NOK** (NOK dès qu'un connecteur est NOK). F5 = connecteur suivant, F2 = reprendre le même. Journal des faisceaux : `resultats\interface\faisceaux_AAAA-MM-JJ.csv` et onglet « Faisceaux » de l'export Excel. Un faisceau abandonné avant la fin est noté INCOMPLET.
 - **Sans douchette** (réglage actuel du poste 32 bits) : `reference_auto: defaut` dans la section `interface` de `config\station.yaml`. Pas de scan ni de matricule : la photo est prise dès que le connecteur est posé, avec les réglages `defaut` de `references.yaml`. Mettre `null` pour revenir au scan.
 - **Poser le connecteur** : tout est automatique. Dès que l'image est immobile, la photo est prise et contrôlée.
   - Connecteur **mal placé** (décentré, aiguilles coupées au bord, ou moins de la moitié des aiguilles visibles) : rien n'est enregistré, le message **« PLACEZ LE CONNECTEUR CORRECTEMENT »** s'affiche sur l'image, et le contrôle repart tout seul dès qu'il est bien placé.

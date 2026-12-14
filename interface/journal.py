@@ -11,18 +11,28 @@ import csv
 from datetime import datetime
 from pathlib import Path
 
-COLONNES = ["id", "date", "heure", "poste", "matricule", "reference", "controle_n", "prise",
+COLONNES = ["id", "date", "heure", "poste", "matricule", "reference", "compteur", "connecteur",
+            "controle_n", "prise",
             "serie_lot", "remarque", "verdict", "motif", "nb_aiguilles", "nb_nok", "nb_manquantes",
             "angle_max_deg", "aiguilles_defaut", "seuil_deg", "nettete", "image_annotee", "image_brute"]
 
 # Ordre des colonnes dans Excel ("apercu" = miniature de l'image annotée)
-COLONNES_EXCEL = ["date", "heure", "matricule", "reference", "controle_n", "prise", "serie_lot", "remarque",
+COLONNES_EXCEL = ["date", "heure", "reference", "compteur", "connecteur", "controle_n", "prise",
+                  "serie_lot", "remarque",
                   "verdict", "apercu", "motif", "aiguilles_defaut", "angle_max_deg", "nb_aiguilles", "nb_nok",
                   "nb_manquantes", "seuil_deg", "nettete", "poste", "image_annotee", "image_brute"]
 LARGEUR_APERCU = 200      # pixels
 
+# Une ligne par faisceau dans  resultats/interface/faisceaux_AAAA-MM-JJ.csv
+COLONNES_FAISCEAU = ["id", "date", "heure", "poste", "reference", "compteur", "nb_connecteurs",
+                     "nb_ok", "nb_nok", "verdict", "connecteurs_nok"]
+TITRES_FAISCEAU = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "reference": "Référence",
+                   "compteur": "Compteur", "nb_connecteurs": "Connecteurs", "nb_ok": "OK", "nb_nok": "NOK",
+                   "verdict": "Verdict faisceau", "connecteurs_nok": "Connecteurs NOK"}
+
 TITRES = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "matricule": "Matricule",
-          "reference": "Référence", "controle_n": "Contrôle n°", "prise": "Prise",
+          "reference": "Référence", "compteur": "Compteur faisceau", "connecteur": "Connecteur",
+          "controle_n": "Contrôle n°", "prise": "Prise",
           "serie_lot": "N° série / lot", "remarque": "Remarque", "verdict": "Verdict", "motif": "Motif",
           "nb_aiguilles": "Aiguilles vues", "nb_nok": "Aiguilles NOK", "nb_manquantes": "Manquantes",
           "angle_max_deg": "Angle max (°)", "seuil_deg": "Seuil (°)", "nettete": "Netteté",
@@ -83,6 +93,36 @@ class Journal:
                 self._ecrire(lignes, jour)
                 return True
         return False
+
+    # ---------------------------------------------------------------- faisceaux
+    def fichier_faisceaux(self, jour=None):
+        jour = jour or datetime.now().strftime("%Y-%m-%d")
+        return self.dossier / f"faisceaux_{jour}.csv"
+
+    def lire_faisceaux(self, jour=None):
+        f = self.fichier_faisceaux(jour)
+        if not f.exists():
+            return []
+        with open(f, newline="", encoding="utf-8-sig") as fh:
+            return list(csv.DictReader(fh, delimiter=";"))
+
+    def faisceau(self, ligne, id_ligne=None):
+        """Enregistre (ou corrige, si id_ligne est donné) le verdict d'un faisceau ; renvoie son id."""
+        t = datetime.now()
+        lignes = self.lire_faisceaux()
+        for l in lignes:
+            if id_ligne and l["id"] == id_ligne:
+                l.update(ligne)
+                break
+        else:
+            id_ligne = t.strftime("%Y%m%d%H%M%S%f")
+            lignes.append(dict(ligne, id=id_ligne, date=t.strftime("%Y-%m-%d"), heure=t.strftime("%H:%M:%S")))
+        self.dossier.mkdir(parents=True, exist_ok=True)
+        with open(self.fichier_faisceaux(), "w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.DictWriter(fh, COLONNES_FAISCEAU, delimiter=";", extrasaction="ignore")
+            w.writeheader()
+            w.writerows(lignes)
+        return id_ligne
 
     def exporter_excel(self, jour=None):
         """Crée le fichier Excel du jour (une ligne par contrôle, OK et NOK). Renvoie son chemin."""
@@ -149,13 +189,33 @@ class Journal:
                 ws.cell(row=n, column=idx["apercu"], value="image introuvable")
 
         largeurs = {"date": 11, "heure": 9, "poste": 16, "matricule": 11, "reference": 22,
-                    "controle_n": 9, "prise": 7, "serie_lot": 14, "remarque": 24, "verdict": 9,
+                    "controle_n": 9, "prise": 7, "serie_lot": 14, "remarque": 24, "verdict": 9, "compteur": 14, "connecteur": 10,
                     "apercu": LARGEUR_APERCU / 7 + 2, "motif": 30, "aiguilles_defaut": 24,
                     "image_annotee": 13, "image_brute": 13}
         for i, c in enumerate(cols, 1):
             ws.column_dimensions[get_column_letter(i)].width = largeurs.get(c, 11)
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
+
+        # Une ligne par faisceau
+        fx = self.lire_faisceaux(jour)
+        if fx:
+            wf = wb.create_sheet("Faisceaux")
+            cf = [c for c in COLONNES_FAISCEAU if c != "id"]
+            wf.append([TITRES_FAISCEAU[c] for c in cf])
+            for c in wf[1]:
+                c.font = Font(bold=True, color="FFFFFF")
+                c.fill = entete
+                c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            for l in fx:
+                wf.append([l.get(c, "") for c in cf])
+                cel = wf.cell(row=wf.max_row, column=cf.index("verdict") + 1)
+                cel.fill = vert if l.get("verdict") == "OK" else rouge
+                cel.font = Font(bold=True)
+            for i, c in enumerate(cf, 1):
+                wf.column_dimensions[get_column_letter(i)].width = {"reference": 22, "compteur": 16, "poste": 16,
+                                                                    "verdict": 16, "connecteurs_nok": 22}.get(c, 11)
+            wf.freeze_panes = "A2"
 
         # Petit résumé du jour
         r = wb.create_sheet("Résumé")
@@ -166,6 +226,10 @@ class Journal:
         r.append(["OK", nb - nok])
         r.append(["NOK", nok])
         r.append(["Taux NOK", f"{100 * nok / nb:.1f} %" if nb else "-"])
+        if fx:
+            r.append(["Faisceaux", len(fx)])
+            r.append(["Faisceaux OK", sum(1 for l in fx if l.get("verdict") == "OK")])
+            r.append(["Faisceaux NOK", sum(1 for l in fx if l.get("verdict") == "NOK")])
         r.append(["Images", str(self.racine.resolve() / jour)])
         if manquantes:
             r.append(["Images introuvables", manquantes])

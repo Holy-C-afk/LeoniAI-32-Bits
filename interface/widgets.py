@@ -159,6 +159,10 @@ class CarteVerdict(QWidget):
         # titre
         taille = (min(84, h * .36) if self.grand else min(26, h * .14)) * self.echelle
         f = police(taille, QFont.Black if self.grand else QFont.Bold)
+        if self.grand:              # titre long (FAISCEAU NOK) : on réduit pour tenir en largeur
+            largeur = QFontMetrics(f).horizontalAdvance(self.titre)
+            if largeur > r.width() - 36:
+                f.setPixelSize(max(12, int(f.pixelSize() * (r.width() - 36) / largeur)))
         p.setFont(f)
         p.setPen(blanc)
         fm = QFontMetrics(f)
@@ -493,4 +497,44 @@ class Pastille(QWidget):
             p.drawEllipse(c, 6 + 4 * k, 6 + 4 * k)
         p.setPen(Qt.NoPen); p.setBrush(self.couleur)
         p.drawEllipse(c, 5.5, 5.5)
+        p.end()
+
+
+class Faisceau(QWidget):
+    """Connecteurs du faisceau : une case par connecteur (gris = à faire, vert = OK, rouge = NOK),
+    la case du connecteur en cours est entourée."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.n = 0
+        self.courant = 0             # numéro du connecteur en cours (1..n), 0 = aucun
+        self.verdicts = {}           # numéro -> True (OK) / False (NOK)
+        self.setFixedHeight(46)
+
+    def definir(self, n, courant, verdicts):
+        self.n, self.courant, self.verdicts = n, courant, dict(verdicts)
+        self.setFixedHeight(int(46 * theme.echelle))
+        self.update()
+
+    def paintEvent(self, _):
+        if not self.n:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        k = theme.echelle
+        esp = 6 * k
+        cote = min(self.height() - 4 * k, (self.width() - esp * (self.n - 1)) / self.n)
+        y = (self.height() - cote) / 2
+        for i in range(1, self.n + 1):
+            r = QRectF((i - 1) * (cote + esp), y, cote, cote)
+            v = self.verdicts.get(i)
+            fond = C["surface3"] if v is None else (C["vert"] if v else C["rouge"])
+            p.setPen(Qt.NoPen); p.setBrush(QColor(fond))
+            p.drawRoundedRect(r, 8 * k, 8 * k)
+            if i == self.courant:
+                p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(C["accent"]), 3 * k))
+                p.drawRoundedRect(r.adjusted(1.5 * k, 1.5 * k, -1.5 * k, -1.5 * k), 7 * k, 7 * k)
+            p.setPen(QColor("#ffffff" if v is not None else C["texte"]))
+            p.setFont(police(14, QFont.Bold))
+            p.drawText(r, Qt.AlignCenter, str(i))
         p.end()
