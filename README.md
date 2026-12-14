@@ -114,6 +114,7 @@ resultats\2026-12-04\NOK\...
 
 #### Avec l'interface graphique (`POSTE_CONTROLE.bat`)
 - Saisir son **matricule** (une fois), puis **scanner la référence** : la douchette remplit le champ Référence et valide.
+- **Sans douchette** (réglage actuel du poste 32 bits) : `reference_auto: defaut` dans la section `interface` de `config\station.yaml`. Pas de scan ni de matricule : la photo est prise dès que le connecteur est posé, avec les réglages `defaut` de `references.yaml`. Mettre `null` pour revenir au scan.
 - **Poser le connecteur** : tout est automatique. Dès que l'image est immobile, la photo est prise et contrôlée.
   - Connecteur **mal placé** (décentré, aiguilles coupées au bord, ou moins de la moitié des aiguilles visibles) : rien n'est enregistré, le message **« PLACEZ LE CONNECTEUR CORRECTEMENT »** s'affiche sur l'image, et le contrôle repart tout seul dès qu'il est bien placé.
   - **Retirer le connecteur** et poser le suivant : il est contrôlé automatiquement avec la même référence. Ne scanner que quand la référence change.

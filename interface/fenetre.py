@@ -214,6 +214,8 @@ class Fenetre(QMainWindow):
         self.precedent = ""            # verdict du connecteur précédent (affiché en attendant le suivant)
         self.texte_bandeau = ""
         self.reessai_s = float(cfg_ui.get("reessai_mal_place_s", 2.0))
+        # sans douchette : référence utilisée d'office, la photo part dès qu'un connecteur est posé
+        self.ref_auto = "" if args.simulation else str(cfg_ui.get("reference_auto") or "").strip()
 
         self.setWindowTitle("Contrôle aiguilles - " + self.nom_poste)
         icone = QIcon()
@@ -609,6 +611,18 @@ class Fenetre(QMainWindow):
         self._boutons()
         self.ed_ref.setFocus()
         self.ed_ref.selectAll()
+        if self.ref_auto:
+            self._passer_ref_auto()
+
+    def _passer_ref_auto(self):
+        """Pas de référence à scanner : on part directement sur la référence automatique."""
+        self.ed_ref.setText(self.ref_auto)
+        self.reference = self.ref_auto
+        self.num_controle += 1
+        self.prise = 1
+        self.id_ligne = None
+        self.ed_serie.clear(); self.ed_rem.clear()
+        self._etat_pret()
 
     def _etat_pret(self, mal_place=""):
         self.etat = "pret"
@@ -645,7 +659,7 @@ class Fenetre(QMainWindow):
 
     # ------------------------------------------------------------------ actions
     def _matricule_ok(self):
-        if self.ed_mat.text().strip():
+        if self.ref_auto or self.ed_mat.text().strip():
             return True
         self._verdict("Matricule ?", "Saisissez votre matricule en haut de l'écran", "alerte")
         self.ed_mat.setFocus()

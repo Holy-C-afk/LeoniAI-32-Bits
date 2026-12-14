@@ -28,3 +28,9 @@ stockage:
 affichage:
   largeur_fenetre: 1280
   duree_verdict_ms: 0      # 0 = verdict affiché jusqu'à une touche ; ex. 3000 = 3 s puis connecteur suivant
+
+interface:
+  # Sans douchette ni étiquette : référence utilisée d'office (clé de references.yaml).
+  # La photo est prise dès qu'un connecteur est posé, sans scan ni matricule.
+  # Mettre null pour revenir au scan de la référence.
+  reference_auto: defaut
