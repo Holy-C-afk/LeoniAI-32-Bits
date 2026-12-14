@@ -147,6 +147,10 @@ def carte(titre="", info_widget=None):
     return c, v
 
 
+
+AIDE_CAMERA = ("Vérifiez que la caméra est branchée et qu'aucun autre logiciel ne l'utilise, "
+               "puis relancez le programme.")
+
 class BoiteChamp(QFrame):
     """Champ de saisie dans une boîte arrondie, avec son libellé au-dessus (s'illumine au focus)."""
 
@@ -634,7 +638,7 @@ class Fenetre(QMainWindow):
             self._verdict("Référence inconnue", f"{msg}  (réglages par défaut : {detail})\n"
                           "ou scannez une autre référence", "alerte")
         if self.camera_dispo is False:
-            self._verdict("Caméra absente", "Pas de photo possible : " + self.message_camera, "erreur")
+            self._verdict("Caméra absente", AIDE_CAMERA, "erreur")
         if not mal_place:
             self.vue.vue_entiere()
         self._boutons()
@@ -688,9 +692,8 @@ class Fenetre(QMainWindow):
     def _lancer(self, auto):
         if not self.camera_dispo or not self.acq.isRunning():
             self.etat = "pret"
-            self._verdict("Caméra absente", "Pas de photo possible. " + (self.message_camera or
-                          "La caméra n'est pas encore prête."), "erreur")
-            self._bandeau("Caméra non disponible  ·  fermez uEye Cockpit, vérifiez le câble, relancez", "erreur")
+            self._verdict("Caméra absente", AIDE_CAMERA, "erreur")
+            self._bandeau("Caméra absente", "erreur")
             self._boutons()
             return
         self.etat = "controle"
@@ -815,10 +818,10 @@ class Fenetre(QMainWindow):
             if self.etat == "controle":
                 self._annuler()
                 self._boutons()
-            self.vue.afficher_message("Caméra non disponible\n\n" + message +
-                                      "\n\nCorrigez puis relancez le programme.")
-            self._bandeau("Caméra non disponible", "erreur")
-            self._verdict("Caméra absente", message, "erreur")
+            print("Caméra :", message)
+            self.vue.afficher_message("Caméra absente\n\n" + AIDE_CAMERA)
+            self._bandeau("Caméra absente", "erreur")
+            self._verdict("Caméra absente", AIDE_CAMERA, "erreur")
 
     def _sur_image_live(self, image, nettete, pose):
         self.net_live = nettete

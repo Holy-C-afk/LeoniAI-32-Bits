@@ -19,7 +19,7 @@ class CameraUeye:
         self.u = ueye
         self.h = ueye.HIDS(0)
         if ueye.is_InitCamera(self.h, None) != ueye.IS_SUCCESS:
-            raise RuntimeError("Caméra uEye non ouverte : fermez uEye Cockpit et vérifiez le câble USB 3.")
+            raise RuntimeError("Caméra absente : vérifiez qu'elle est branchée et qu'aucun autre logiciel ne l'utilise.")
         ueye.is_SetColorMode(self.h, ueye.IS_CM_BGR8_PACKED)
         si = ueye.SENSORINFO(); ueye.is_GetSensorInfo(self.h, si)
         self.w, self.hh = int(si.nMaxWidth), int(si.nMaxHeight)   # 2592 x 1944
