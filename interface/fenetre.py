@@ -676,10 +676,10 @@ class Fenetre(QMainWindow):
         self._maj_faisceau()
 
     # ------------------------------------------------------------------ faisceau
-    def _nouveau_faisceau(self, reference, compteur):
+    def _nouveau_faisceau(self, reference, compteur, etiquette=""):
         self._fermer_faisceau()
         n = self.refs.params(reference).get("nb_connecteurs", self.nb_connecteurs)
-        self.fx = dict(reference=reference, compteur=compteur, n=max(1, int(n)), courant=1,
+        self.fx = dict(reference=reference, compteur=compteur, etiquette=etiquette, n=max(1, int(n)), courant=1,
                        verdicts={}, id_ligne=None)
         self._maj_faisceau()
 
@@ -708,7 +708,8 @@ class Fenetre(QMainWindow):
     def _enregistrer_faisceau(self, fx, verdict):
         v = fx["verdicts"]
         fx["id_ligne"] = self.journal.faisceau(dict(
-            poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"], nb_connecteurs=fx["n"],
+            poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"],
+            etiquette=fx["etiquette"], nb_connecteurs=fx["n"],
             nb_ok=sum(1 for x in v.values() if x), nb_nok=sum(1 for x in v.values() if not x), verdict=verdict,
             connecteurs_nok=", ".join(f"n°{k}" for k in sorted(v) if not v[k])), fx["id_ligne"])
 
@@ -739,7 +740,8 @@ class Fenetre(QMainWindow):
         return False
 
     def _sur_scan(self):
-        ref, compteur = decouper_etiquette(self.ed_ref.text(), [k for k in self.refs.data if k != "defaut"])
+        brut = self.ed_ref.text().strip()
+        ref, compteur = decouper_etiquette(brut, [k for k in self.refs.data if k != "defaut"])
         self.ed_ref.setText(f"{ref}  {compteur}".strip())
         if not ref:
             return
@@ -748,7 +750,7 @@ class Fenetre(QMainWindow):
         if self.etat == "controle":     # nouvelle référence : la demande en cours est abandonnée
             self._annuler()
         self.reference = ref
-        self._nouveau_faisceau(ref, compteur)
+        self._nouveau_faisceau(ref, compteur, brut)
         self.num_controle += 1
         self.prise = 1
         self.id_ligne = None
@@ -1021,7 +1023,7 @@ class Fenetre(QMainWindow):
         self._etapes(4)
         self.id_ligne = self.journal.ajouter(dict(
             poste=self.nom_poste, matricule=self.ed_mat.text().strip(), reference=r["reference"],
-            compteur=fx["compteur"] if fx else "", connecteur=f"{fx['courant']}/{fx['n']}" if fx else "",
+            compteur=fx["compteur"] if fx else "", etiquette=fx["etiquette"] if fx else "", connecteur=f"{fx['courant']}/{fx['n']}" if fx else "",
             controle_n=self.num_controle, prise=self.prise, serie_lot=self.ed_serie.text().strip(),
             remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK", motif=res.motif,
             nb_aiguilles=len(res.aiguilles), nb_nok=res.nb_nok, nb_manquantes=res.nb_manquantes,

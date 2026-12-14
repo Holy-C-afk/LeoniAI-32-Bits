@@ -36,13 +36,26 @@ if errorlevel 1 (
   exit /b 1
 )
 
+echo Bibliotheques Visual C++ (msvcp140.dll, necessaire a numpy) ...
+if exist "paquets\vc_redist.x86.exe" start /wait "" "paquets\vc_redist.x86.exe" /install /quiet /norestart
+REM Secours si Visual C++ ne s'installe pas : copie de msvcp140.dll (fourni avec PyQt5) a cote des modules
+set QTBIN=.venv\Lib\site-packages\PyQt5\Qt5\bin
+for %%D in (".venv\Lib\site-packages\numpy\_core" ".venv\Lib\site-packages\numpy\fft" ".venv\Lib\site-packages") do (
+  if exist "%QTBIN%\msvcp140.dll" if not exist "%%~D\msvcp140.dll" copy /y "%QTBIN%\msvcp140*.dll" "%%~D\" >nul
+)
+.venv\Scripts\python.exe -c "import numpy, cv2; print('numpy', numpy.__version__, '- opencv', cv2.__version__, ': OK')"
+if errorlevel 1 (
+  echo ERREUR : numpy ou opencv ne demarre pas. Lancez autres_lanceurs\diagnostic.bat et envoyez diagnostic.txt.
+  pause
+  exit /b 1
+)
+
 echo [3/3] Raccourci "Controle aiguilles" sur le bureau ...
 powershell -NoProfile -Command "$w=New-Object -ComObject WScript.Shell; $l=$w.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Controle aiguilles.lnk'); $l.TargetPath='%CD%\POSTE_CONTROLE.bat'; $l.WorkingDirectory='%CD%'; $l.IconLocation='%CD%\interface\icone.ico,0'; $l.Save()"
 
 echo.
 echo Installation terminee.
-echo Verifiez la camera dans config\station.yaml (type: webcam si la camera marche avec MicroCapture Plus),
-echo fermez MicroCapture Plus, puis lancez le raccourci "Controle aiguilles" sur le bureau.
+echo Fermez MicroCapture Plus, puis lancez le raccourci "Controle aiguilles" sur le bureau.
 pause
 exit /b 0
 

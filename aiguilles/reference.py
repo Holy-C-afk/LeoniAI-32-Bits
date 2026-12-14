@@ -17,11 +17,16 @@ def nettoyer(texte):
 def decouper_etiquette(texte, references_connues=()):
     """Étiquette du faisceau -> (référence, compteur).
 
+    0. étiquette Leoni « référence + T + 12 chiffres » (293891156RT261214123423 -> 293891156R, 261214123423) ;
     1. si l'étiquette commence par une référence connue (references.yaml), le reste est le compteur ;
     2. sinon on coupe au premier séparateur (espace, ; | / ou tabulation) ;
     3. sinon toute l'étiquette est la référence, sans compteur.
     """
     texte = (texte or "").strip()
+    # Étiquette Leoni : référence + "T" + compteur AAMMJJhhmmss, ex. 293891156RT261214123423
+    m = re.match(r"^([A-Za-z0-9]+?)T(\d{12})$", nettoyer(texte))
+    if m:
+        return m.group(1), m.group(2)
     for ref in sorted((str(r) for r in references_connues), key=len, reverse=True):
         if ref and texte.upper().startswith(ref.upper()):
             return ref, nettoyer(texte[len(ref):].strip(" -_;|/\t:"))

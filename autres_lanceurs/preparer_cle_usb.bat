@@ -34,6 +34,10 @@ echo [4/4] Telechargement de Python %PYVER% 32 bits ...
 curl -L -o "%SORTIE%\paquets\python-%PYVER%.exe" https://www.python.org/ftp/python/%PYVER%/python-%PYVER%.exe
 if errorlevel 1 goto erreur
 
+echo Telechargement de Visual C++ 2015-2022 x86 (necessaire a numpy) ...
+curl -L -o "%SORTIE%\paquets\vc_redist.x86.exe" https://aka.ms/vs/17/release/vc_redist.x86.exe
+if errorlevel 1 goto erreur
+
 echo.
 echo Termine. Copiez le dossier  %SORTIE%  sur la cle USB.
 echo Au poste : collez-le dans C:\  puis double-cliquez  autres_lanceurs\installer_hors_ligne.bat
