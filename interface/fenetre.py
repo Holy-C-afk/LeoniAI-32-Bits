@@ -31,7 +31,7 @@ from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLa
 from aiguilles.config import References, charger_yaml, chemin
 from aiguilles.detecteur import DetecteurPoints
 from aiguilles.reference import decouper_etiquette, nettoyer
-from aiguilles.stockage import Archive
+from aiguilles.stockage import Archive, propre
 
 from .acquisition import Acquisition
 from .journal import Journal
@@ -679,8 +679,9 @@ class Fenetre(QMainWindow):
     def _nouveau_faisceau(self, reference, compteur, etiquette=""):
         self._fermer_faisceau()
         n = self.refs.params(reference).get("nb_connecteurs", self.nb_connecteurs)
+        nom = propre(reference) + "_" + (propre(compteur) or datetime.now().strftime("%Y%m%d_%H%M%S"))
         self.fx = dict(reference=reference, compteur=compteur, etiquette=etiquette, n=max(1, int(n)), courant=1,
-                       verdicts={}, id_ligne=None)
+                       verdicts={}, id_ligne=None, dossier=nom)
         self._maj_faisceau()
 
     def _faisceau_fini(self):
@@ -712,6 +713,14 @@ class Fenetre(QMainWindow):
             etiquette=fx["etiquette"], nb_connecteurs=fx["n"],
             nb_ok=sum(1 for x in v.values() if x), nb_nok=sum(1 for x in v.values() if not x), verdict=verdict,
             connecteurs_nok=", ".join(f"n°{k}" for k in sorted(v) if not v[k])), fx["id_ligne"])
+        try:
+            self.archive.resume_faisceau(fx["dossier"], [
+                f"Faisceau : {verdict}", f"Référence : {fx['reference']}", f"Compteur : {fx['compteur']}",
+                f"Étiquette lue : {fx['etiquette']}", f"Date : {datetime.now():%d/%m/%Y %H:%M:%S}",
+                f"Poste : {self.nom_poste}"]
+                + [f"Connecteur {k} : {'OK' if v[k] else 'NOK'}" for k in sorted(v)])
+        except OSError as e:
+            print("Résumé du faisceau non écrit :", e)
 
     def _maj_faisceau(self):
         fx = self.fx
@@ -798,8 +807,11 @@ class Fenetre(QMainWindow):
         self._vider_aiguilles("Mesure des aiguilles…")
         self._boutons()
         self.scene_controlee = self.vignette
+        fx = self.fx
         self.acq.demander_controle(self.reference, auto=auto, jeton=self.jeton,
-                                   matricule=self.ed_mat.text().strip())
+                                   matricule=self.ed_mat.text().strip(),
+                                   faisceau=dict(compteur=fx["compteur"], connecteur=fx["courant"],
+                                                 dossier=fx["dossier"]) if fx else None)
         self.minuterie.start(int(self.delai_controle_s * 1000))
 
     def _annuler(self):

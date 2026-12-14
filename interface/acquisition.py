@@ -37,11 +37,11 @@ class Acquisition(QThread):
         self._demande = None
         self._arret = False
 
-    def demander_controle(self, reference, auto=False, jeton=0, matricule=""):
+    def demander_controle(self, reference, auto=False, jeton=0, matricule="", faisceau=None):
         """auto=True : si aucune aiguille n'est vue, on considère qu'il n'y a pas de
         connecteur posé : rien n'est archivé et le signal vide est envoyé.
         jeton : renvoyé avec la réponse, l'écran ignore les réponses à une demande annulée."""
-        self._demande = (reference, auto, jeton, matricule)
+        self._demande = (reference, auto, jeton, matricule, faisceau)
 
     def arreter(self):
         self._arret = True
@@ -87,8 +87,8 @@ class Acquisition(QThread):
                 self.image_live.emit(petite, net, pose)
 
                 if self._demande is not None:
-                    (reference, auto, jeton, matricule), self._demande = self._demande, None
-                    self._controler(img, reference, net, auto, jeton, matricule)
+                    (reference, auto, jeton, matricule, faisceau), self._demande = self._demande, None
+                    self._controler(img, reference, net, auto, jeton, matricule, faisceau)
                 self.msleep(self.periode_ms)
         finally:
             try:
@@ -113,7 +113,7 @@ class Acquisition(QThread):
                     "Posez le connecteur bien à plat, face à la caméra.")
         return None
 
-    def _controler(self, image, reference, net, auto=False, jeton=0, matricule=""):
+    def _controler(self, image, reference, net, auto=False, jeton=0, matricule="", faisceau=None):
         try:
             res, params = controler(image, reference, self.refs, self.cfg_det, self.det_force)
             if auto:
@@ -126,7 +126,8 @@ class Acquisition(QThread):
                     return
             annotee = annoter(image, res, reference)
             # chaque contrôle OK ou NOK est archivé : image brute + image annotée + détail JSON
-            fichier = self.archive.enregistrer(reference, image, annotee, res, matricule=matricule)
+            fichier = self.archive.enregistrer(reference, image, annotee, res, matricule=matricule,
+                                               faisceau=faisceau)
             brute = str(fichier).replace("_annote.jpg", "_brut.png")
             self.resultat.emit(dict(reference=reference, image=image, annotee=annotee, res=res,
                                     params=params, fichier=str(fichier), nettete=net, jeton=jeton,
