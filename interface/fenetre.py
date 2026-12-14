@@ -215,6 +215,7 @@ class Fenetre(QMainWindow):
         self.texte_bandeau = ""
         self.reessai_s = float(cfg_ui.get("reessai_mal_place_s", 2.0))
         # sans douchette : référence utilisée d'office, la photo part dès qu'un connecteur est posé
+        self.avec_matricule = bool(cfg_ui.get("matricule", False))   # pas de matricule au poste
         self.ref_auto = "" if args.simulation else str(cfg_ui.get("reference_auto") or "").strip()
 
         self.setWindowTitle("Contrôle aiguilles - " + self.nom_poste)
@@ -318,6 +319,7 @@ class Fenetre(QMainWindow):
         boite_mat.setFixedWidth(150)
         self.boite_mat = boite_mat
         h.addWidget(boite_mat)
+        boite_mat.setVisible(self.avec_matricule)
         h.addStretch(1)
 
         heure = QVBoxLayout(); heure.setSpacing(0)
@@ -659,7 +661,7 @@ class Fenetre(QMainWindow):
 
     # ------------------------------------------------------------------ actions
     def _matricule_ok(self):
-        if self.ref_auto or self.ed_mat.text().strip():
+        if not self.avec_matricule or self.ref_auto or self.ed_mat.text().strip():
             return True
         self._verdict("Matricule ?", "Saisissez votre matricule en haut de l'écran", "alerte")
         self.ed_mat.setFocus()
@@ -970,7 +972,7 @@ def main(argv=None):
         f.resize(1400, 860); f.show()
     else:
         f.showMaximized()
-    if a.matricule:
+    if a.matricule or not f.avec_matricule:
         f.ed_ref.setFocus()
     else:
         f.ed_mat.setFocus()
