@@ -649,11 +649,11 @@ class Fenetre(QMainWindow):
         self._etapes(2)
         params = self.refs.params(self.reference)
         nb = params.get("nb_aiguilles", "?")
-        self._vider_aiguilles(f"{nb} aiguilles attendues  ·  seuil {params['seuil_deg']:g}°".replace(".", ","))
+        self._vider_aiguilles(f"{nb} aiguilles attendues")
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         num = f" {self.fx['courant']}/{self.fx['n']}" if self.fx else ""
         msg = f"Posez le connecteur{num}" + ("" if self.chk_auto.isChecked() else " puis F5")
-        detail = f"{nb} aiguilles   ·   seuil {params['seuil_deg']:g}°".replace(".", ",")
+        detail = f"{nb} aiguilles"
         self.vue.afficher_alerte("PLACEZ LE CONNECTEUR CORRECTEMENT" if mal_place else "")
         if mal_place:
             self._bandeau(f"Connecteur mal placé  ·  {self.reference}  ·  la photo sera prise dès qu'il sera bien placé",
@@ -1020,7 +1020,7 @@ class Fenetre(QMainWindow):
         self.vue.definir_etiquette(f"PHOTO CONTRÔLÉE  ·  {'OK' if res.ok else 'NOK'}",
                                    COULEURS["vert_vif"] if res.ok else COULEURS["rouge_vif"])
         self.grille.definir([(a.angle_deg, a.nok) for a in res.aiguilles])
-        self.lbl_info_aig.setText(f"{len(res.aiguilles)} vues  ·  {res.nb_nok} NOK  ·  seuil {res.seuil_deg:g}°"
+        self.lbl_info_aig.setText(f"{len(res.aiguilles)} vues  ·  {res.nb_nok} NOK"
                                   .replace(".", ","))
         self._bandeau(f"{self._nom_faisceau()}  ·  {num or 'contrôle n°' + str(self.num_controle)}  ·  "
                       f"prise {self.prise} enregistrée  ·  "

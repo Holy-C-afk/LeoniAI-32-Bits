@@ -43,7 +43,7 @@ class Resultat:
             return "aucune aiguille detectee"
         m = []
         if self.nb_nok:
-            m.append(f"{self.nb_nok} aiguille(s) > {self.seuil_deg:g} deg")
+            m.append(f"{self.nb_nok} aiguille(s) pliee(s)")
         if self.nb_manquantes:
             m.append(f"{self.nb_manquantes} aiguille(s) manquante(s)")
         return ", ".join(m) or "conforme"
