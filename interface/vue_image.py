@@ -14,6 +14,7 @@ from PyQt5.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterP
 from PyQt5.QtWidgets import QSizePolicy, QWidget
 
 ZOOM_MAX = 12.0
+from . import theme
 from .theme import COULEURS as C
 
 
@@ -24,7 +25,7 @@ def vers_qimage(image_bgr):
 
 
 def _police(px, gras=QFont.Normal):
-    f = QFont("Segoe UI"); f.setPixelSize(int(px)); f.setWeight(gras)
+    f = QFont("Segoe UI"); f.setPixelSize(int(px * theme.echelle)); f.setWeight(gras)
     return f
 
 

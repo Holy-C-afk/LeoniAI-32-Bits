@@ -45,7 +45,8 @@ inspection_aiguilles/
 ## 2. Installation (une seule fois, sur le poste et sur le PC perso)
 
 ### Poste usine sans internet (clé USB)
-1. **Sur le PC perso** (avec internet) : double-cliquer `autres_lanceurs\preparer_cle_usb.bat`. Il crée `cle_usb\LeoniMl\` : le programme, `models\best.pt`, Python 3.14 et toutes les bibliothèques (environ 1 Go, dans `paquets\`).
+Le poste usine est en **Windows 32 bits** : PyTorch n'y existe pas. Le modèle y tourne au format **ONNX** (`models\best.onnx`), lu par OpenCV seul, avec exactement les mêmes résultats (vérifié sur 71 photos). Le programme choisit tout seul : sans ultralytics, il prend `best.onnx` posé à côté de `best.pt`.
+1. **Sur le PC perso** (avec internet) : double-cliquer `autres_lanceurs\preparer_cle_usb.bat`. Il exporte `best.pt` en `best.onnx` (`scripts\exporter_onnx.py`) et crée `cle_usb\LeoniMl\` : le programme, le modèle ONNX, Python 3.12 32 bits et les bibliothèques 32 bits de `requirements_poste32.txt` (environ 140 Mo, dans `paquets\`). À refaire après chaque nouvel entraînement.
 2. Copier le dossier `cle_usb\LeoniMl` sur la clé USB, puis au poste le coller dans `C:\`.
 3. **Au poste** : double-cliquer `C:\LeoniMl\autres_lanceurs\installer_hors_ligne.bat`. Il installe Python si besoin, les bibliothèques sans réseau, et crée le raccourci « Controle aiguilles » sur le bureau.
 4. Régler la caméra dans `config\station.yaml` (`type: webcam` si la caméra marche avec MicroCapture Plus), fermer MicroCapture Plus, lancer le raccourci.
@@ -120,6 +121,7 @@ resultats\2026-12-04\NOK\...
 - Le verdict **OK** (vert) / **NOK** (rouge) s'affiche en grand avec l'image annotée (vert = aiguille droite, rouge = inclinée au-delà du seuil de `references.yaml`).
 - Carte **Aiguilles** à droite : une pastille par aiguille avec son angle (vert = droite, rouge = inclinée). **Cliquer une pastille** (ou ◀ / ▶ sur la barre en bas de l'image, ou Page préc. / Page suiv.) zoome sur cette aiguille et l'entoure. Molette = zoom, glisser = déplacer, double-clic = vue entière.
 - Bouton **☀ / ☾** en haut à droite : thème clair (par défaut) ou sombre noir (le choix est retenu). Option `--theme clair` ou `--theme sombre` au lancement.
+- **Signaler une erreur du verdict** (F8) : si le verdict est faux, la photo (brute, annotée et détail) est copiée dans `resultats\a_verifier\AAAA-MM-JJ\` et le journal du jour porte « VERDICT SIGNALÉ FAUX ». Ces photos sont à annoter puis à ajouter au dataset pour réentraîner.
 - **Autre prise** (F2) : même connecteur reposé, nouvelle photo. **Nouveau** (Échap) : tout effacer.
 - N° de série / lot et remarque : facultatifs, Entrée pour les enregistrer sur le dernier contrôle.
 - **Chaque contrôle OK ou NOK est archivé** : image brute (`_brut.png`), image annotée (`_annote.jpg`) et détail (`.json`) dans `resultats\AAAA-MM-JJ\OK` ou `NOK`, nommés `REFERENCE_Mmatricule_date_heure`. Un connecteur mal placé n'est pas archivé (pas de contrôle).

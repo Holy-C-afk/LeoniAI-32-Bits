@@ -38,3 +38,4 @@ captures_interface/
 sauvegardes/
 requirements_poste.txt
 *.lnk
+outils_onnx/

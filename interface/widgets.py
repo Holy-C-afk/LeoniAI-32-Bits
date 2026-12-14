@@ -10,12 +10,13 @@ from PyQt5.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVar
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QCheckBox, QSizePolicy, QWidget
 
+from . import theme
 from .theme import COULEURS as C, ETATS
 
 
 def police(px, gras=QFont.Normal):
     f = QFont("Segoe UI")
-    f.setPixelSize(int(px))
+    f.setPixelSize(int(round(px * theme.echelle)))
     f.setWeight(gras)
     return f
 
@@ -94,6 +95,7 @@ class CarteVerdict(QWidget):
         self._roue.timeout.connect(self._tourner)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setFixedHeight(214)
+        self.setMinimumWidth(0)
 
     def _sur_pop(self, v):
         self.echelle = v
@@ -155,7 +157,7 @@ class CarteVerdict(QWidget):
 
         y = ci.y() + ri + 6
         # titre
-        taille = (min(84, h * .36) if self.grand else 26) * self.echelle
+        taille = (min(84, h * .36) if self.grand else min(26, h * .14)) * self.echelle
         f = police(taille, QFont.Black if self.grand else QFont.Bold)
         p.setFont(f)
         p.setPen(blanc)
@@ -205,9 +207,10 @@ class Etapes(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width()
         k = len(self.NOMS)
-        marge = 30
+        marge = 30 * theme.echelle
         pas = (w - 2 * marge) / (k - 1)
-        cy, r = 16, 13
+        k = theme.echelle
+        cy, r = 16 * k, 13 * k
         # trait de fond puis trait parcouru
         p.setPen(QPen(QColor(C["bord"]), 3, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(marge, cy), QPointF(w - marge, cy))
@@ -239,7 +242,7 @@ class Etapes(QWidget):
                 couleur_txt = QColor(C["texte_pale"])
             p.setPen(couleur_txt)
             p.setFont(police(12, QFont.Bold if i == self.n else QFont.DemiBold))
-            p.drawText(QRectF(c.x() - 45, cy + r + 6, 90, 20), Qt.AlignHCenter | Qt.AlignTop, nom)
+            p.drawText(QRectF(c.x() - 45 * k, cy + r + 6 * k, 90 * k, 20 * k), Qt.AlignHCenter | Qt.AlignTop, nom)
         p.end()
 
 
@@ -247,7 +250,15 @@ class GrilleAiguilles(QWidget):
     """Une pastille par aiguille (n°, angle) : vert = droite, rouge = inclinée. Clic = zoom dessus."""
     choisie = pyqtSignal(int)
 
-    L, H, ESP = 54, 46, 6
+    ESP = 6
+
+    @property
+    def L(self):
+        return 54 * theme.echelle
+
+    @property
+    def H(self):
+        return 46 * theme.echelle
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -282,7 +293,7 @@ class GrilleAiguilles(QWidget):
         if not self.aiguilles:
             return 40
         lignes = math.ceil(len(self.aiguilles) / self._colonnes(w))
-        return lignes * (self.H + self.ESP) - self.ESP
+        return int(lignes * (self.H + self.ESP) - self.ESP)
 
     def sizeHint(self):
         return QSize(320, self.heightForWidth(320))
@@ -379,14 +390,15 @@ class Compteurs(QWidget):
         colonnes = [(str(self.ok), "OK", C["vert_texte"]), (str(self.nok), "NOK", C["rouge_texte"]),
                     (f"{round(100 * self.ok / total)} %" if total else "–", "BONS", C["texte"])]
         lc = w / 3
+        k = theme.echelle
         for i, (val, nom, coul) in enumerate(colonnes):
             x = i * lc
             p.setPen(QColor(coul)); p.setFont(police(28, QFont.Bold))
-            p.drawText(QRectF(x, 0, lc, 36), Qt.AlignLeft | Qt.AlignVCenter, val)
+            p.drawText(QRectF(x, 0, lc, 36 * k), Qt.AlignLeft | Qt.AlignVCenter, val)
             p.setPen(QColor(C["texte_pale"])); p.setFont(police(10, QFont.Bold))
-            p.drawText(QRectF(x, 36, lc, 16), Qt.AlignLeft | Qt.AlignVCenter, nom)
+            p.drawText(QRectF(x, 36 * k, lc, 16 * k), Qt.AlignLeft | Qt.AlignVCenter, nom)
         # barre
-        y, hb = 60, 8
+        y, hb = 60 * k, 8 * k
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(C["rouge"]) if total else QColor(C["bord"]))
         p.drawRoundedRect(QRectF(0, y, w, hb), hb / 2, hb / 2)
@@ -429,7 +441,7 @@ class Interrupteur(QCheckBox):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        lw, lh = 40, 22
+        lw, lh = 40 * theme.echelle, 22 * theme.echelle
         y = (self.height() - lh) / 2
         piste = QRectF(0, y, lw, lh)
         off, on = QColor(C["bord"]), QColor(C["vert"])

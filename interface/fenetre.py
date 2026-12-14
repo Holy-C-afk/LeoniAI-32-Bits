@@ -16,6 +16,7 @@ Tout est en layouts : la fenêtre s'adapte à la taille de l'écran.
 """
 import argparse
 import os
+import shutil
 import sys
 import time
 from datetime import datetime
@@ -101,7 +102,9 @@ def bouton(texte, touche="", info="", nom=""):
     if touche:
         k = QLabel(touche, objectName="touche")
         k.setAttribute(Qt.WA_TransparentForMouseEvents)
-        h.addWidget(k)
+        k.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        h.addWidget(k, 0, Qt.AlignVCenter)
+    b.touche = k if touche else None
     b.libelle = lbl
     if info:
         b.setToolTip(info)
@@ -185,6 +188,8 @@ class Fenetre(QMainWindow):
         self.archive = Archive(chemin(stock["dossier"]), chemin(stock["journal_csv"]),
                                self.nom_poste, stock.get("garder_image_brute", True))
         self.journal = Journal(chemin(stock["dossier"]))
+        self.dossier_resultats = chemin(stock["dossier"])
+        self.signale = False             # le dernier contrôle a déjà été signalé
 
         # état
         self.etat = "attente"          # attente | pret | controle | resultat
@@ -215,7 +220,7 @@ class Fenetre(QMainWindow):
         theme.appliquer(args.theme or self.reglages.value("theme", "clair"))
         self.genre_bandeau = "attente"
         self.setStyleSheet(feuille_style())
-        self.setMinimumSize(1024, 640)
+        self.setMinimumSize(900, 600)
         self._construire()
         self._raccourcis()
         self._compteurs()
@@ -271,6 +276,7 @@ class Fenetre(QMainWindow):
         corps.addWidget(self._zone_image(), 1)
         corps.addWidget(self._panneau())
         racine.addLayout(corps, 1)
+        self.corps = corps
 
     def _entete(self):
         entete = QFrame(objectName="entete")
@@ -282,18 +288,20 @@ class Fenetre(QMainWindow):
         pm = icone_poste(126); pm.setDevicePixelRatio(3.0)   # net sur les écrans à 125-150 %
         logo.setPixmap(pm)
         h.addWidget(logo)
-        titres = QVBoxLayout(); titres.setSpacing(0)
+        self.bloc_titre = QWidget()
+        titres = QVBoxLayout(self.bloc_titre); titres.setSpacing(0); titres.setContentsMargins(0, 0, 0, 0)
         titre = QLabel("Contrôle aiguilles", objectName="titre")
         titre.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)   # jamais coupé
         titres.addWidget(titre)
         titres.addWidget(QLabel(self.nom_poste or "Poste de contrôle", objectName="sous_titre"))
-        h.addLayout(titres)
-        h.addSpacing(24)
+        h.addWidget(self.bloc_titre)
+        h.addSpacing(10)
 
         boite_ref = BoiteChamp("RÉFÉRENCE DU CONNECTEUR", "champ_ref", "Scannez l'étiquette…")
         self.ed_ref = boite_ref.champ
         self.ed_ref.returnPressed.connect(self._sur_scan)
         boite_ref.setMinimumWidth(300)
+        self.boite_ref = boite_ref
         boite_ref.setMaximumWidth(620)
         boite_ref.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         h.addWidget(boite_ref, 3)
@@ -302,6 +310,7 @@ class Fenetre(QMainWindow):
         self.ed_mat = boite_mat.champ
         self.ed_mat.returnPressed.connect(lambda: self.ed_ref.setFocus())
         boite_mat.setFixedWidth(150)
+        self.boite_mat = boite_mat
         h.addWidget(boite_mat)
         h.addStretch(1)
 
@@ -343,7 +352,7 @@ class Fenetre(QMainWindow):
         b_zm = outil("−", "Zoom arrière (molette)"); b_zm.clicked.connect(lambda: self.vue.zoomer(0.8))
         self.lbl_zoom = QLabel("×1,0")
         self.lbl_zoom.setFixedWidth(46); self.lbl_zoom.setAlignment(Qt.AlignCenter)
-        self.lbl_zoom.setStyleSheet("font-size:13px; font-weight:600; color:#cbd5e1;")
+        self.lbl_zoom.setObjectName("zoom_barre")
         b_zp = outil("+", "Zoom avant (molette)"); b_zp.clicked.connect(lambda: self.vue.zoomer(1.25))
         b_tout = outil("⤢  Vue entière", "Toute l'image (double-clic)"); b_tout.clicked.connect(self._vue_entiere)
         sep = QFrame(); sep.setFixedSize(1, 22); sep.setStyleSheet("background: rgba(255,255,255,0.15); border:none;")
@@ -351,7 +360,7 @@ class Fenetre(QMainWindow):
         self.b_prec.clicked.connect(lambda: self._aiguille(-1))
         self.lbl_aiguille = QLabel("")
         self.lbl_aiguille.setAlignment(Qt.AlignCenter)
-        self.lbl_aiguille.setFixedWidth(190)
+        self.lbl_aiguille.setMinimumWidth(190)
         self.b_suiv = outil("▶", "Aiguille suivante (Page suiv.)")
         self.b_suiv.clicked.connect(lambda: self._aiguille(+1))
         for w in (b_zm, self.lbl_zoom, b_zp, b_tout, sep, self.b_prec, self.lbl_aiguille, self.b_suiv):
@@ -367,23 +376,19 @@ class Fenetre(QMainWindow):
         v.setContentsMargins(0, 0, 6, 0)
         v.setSpacing(12)
 
-        # Grand verdict
-        self.carte_verdict = CarteVerdict()
-        v.addWidget(self.carte_verdict)
-
         # Étapes du cycle + photo automatique
         c, cv_ = carte("CYCLE")
         cv_.setSpacing(4)
         self.etapes = Etapes()
         cv_.addWidget(self.etapes)
-        self.chk_auto = Interrupteur("Photo automatique (recommandé)")
+        self.chk_auto = Interrupteur("Photo automatique")
         self.chk_auto.setChecked(True); self.chk_auto.setFocusPolicy(Qt.NoFocus)
         self.chk_auto.toggled.connect(lambda _: self._etat_pret() if self.etat == "pret" else None)
         cv_.addWidget(self.chk_auto)
         v.addWidget(c)
 
         # Aiguilles une par une
-        self.lbl_info_aig = etiquette("", "info_carte")
+        self.lbl_info_aig = etiquette("", "info_carte"); self.lbl_info_aig.setMinimumWidth(0)
         c, cv_ = carte("AIGUILLES", self.lbl_info_aig)
         self.grille = GrilleAiguilles()
         self.grille.choisie.connect(self._aller_aiguille)
@@ -399,18 +404,6 @@ class Fenetre(QMainWindow):
         self.compteurs = Compteurs()
         cv_.addWidget(self.compteurs)
         v.addWidget(c)
-
-        # Commandes (secours : tout est automatique en temps normal)
-        g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(8)
-        self.b_controler = bouton("Contrôler", "F5", "Forcer la photo et le contrôle maintenant", "principal")
-        self.b_autre = bouton("Autre prise", "F2", "Même connecteur reposé : nouvelle photo")
-        self.b_nouveau = bouton("Nouveau", "Échap", "Tout effacer et attendre une nouvelle référence")
-        self.b_controler.clicked.connect(self._controler_maintenant)
-        self.b_autre.clicked.connect(self._autre_prise)
-        self.b_nouveau.clicked.connect(self._nouveau)
-        g.addWidget(self.b_controler, 0, 0, 1, 2)
-        g.addWidget(self.b_autre, 1, 0); g.addWidget(self.b_nouveau, 1, 1)
-        v.addLayout(g)
 
         # Informations facultatives (repliées par défaut)
         self.b_infos = QPushButton("＋  Série / lot, remarque (facultatif)", objectName="lien")
@@ -439,14 +432,82 @@ class Fenetre(QMainWindow):
         aide.setWordWrap(True)
         v.addWidget(aide)
 
-        # Défilement si l'écran est petit : rien n'est jamais écrasé
+        # Défilement du milieu seulement si l'écran est petit : le verdict (en haut) et
+        # les boutons (en bas) restent toujours visibles
         zone = QScrollArea(objectName="defilement")
         zone.setWidget(contenu)
         zone.setWidgetResizable(True)
         zone.setFrameShape(QFrame.NoFrame)
         zone.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        zone.setFixedWidth(LARGEUR_PANNEAU)
-        return zone
+
+        colonne = QWidget()
+        col = QVBoxLayout(colonne)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(12)
+        self.carte_verdict = CarteVerdict()
+        col.addWidget(self.carte_verdict)
+        col.addWidget(zone, 1)
+
+        # Commandes (secours : tout est automatique en temps normal) : toujours visibles
+        g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(8)
+        self.b_controler = bouton("Contrôler", "F5", "Forcer la photo et le contrôle maintenant", "principal")
+        self.b_signaler = bouton("⚑ Signaler erreur", "F8",
+                                 "Le verdict est faux : la photo est mise de côté dans resultats\\a_verifier "
+                                 "pour améliorer le modèle")
+        self.b_autre = bouton("Autre prise", "F2", "Même connecteur reposé : nouvelle photo")
+        self.b_nouveau = bouton("Nouveau", "Échap", "Tout effacer et attendre une nouvelle référence")
+        self.b_controler.clicked.connect(self._controler_maintenant)
+        self.b_signaler.clicked.connect(self._signaler)
+        self.b_autre.clicked.connect(self._autre_prise)
+        self.b_nouveau.clicked.connect(self._nouveau)
+        g.addWidget(self.b_controler, 0, 0); g.addWidget(self.b_signaler, 0, 1)
+        g.addWidget(self.b_autre, 1, 0); g.addWidget(self.b_nouveau, 1, 1)
+        col.addLayout(g)
+        self.boutons_cmd = (self.b_controler, self.b_signaler, self.b_autre, self.b_nouveau)
+        self.colonne = colonne
+        colonne.setFixedWidth(LARGEUR_PANNEAU)
+        return colonne
+
+    def _adapter_taille(self):
+        """Tout s'ajuste à la taille de l'écran : rien n'est coupé sur un petit écran
+        (1024 × 768), et tout grandit sur un grand écran."""
+        w, h = self.width(), self.height()
+        compact = h < 820 or w < 1280
+        e = round(min(1.6, max(1.0, min(w / 1500, h / 900))), 1)   # textes plus grands sur grand écran
+        if e != theme.echelle:
+            theme.echelle = e
+            self.setStyleSheet(feuille_style())
+            self.etapes.setFixedHeight(int(58 * e))
+            self.compteurs.setFixedHeight(int(74 * e))
+            self.chk_auto.setMinimumHeight(int(30 * e))
+            self.grille.updateGeometry()
+            self.barre_outils.setStyleSheet(self.barre_outils.styleSheet())
+            self.lbl_zoom.setFixedWidth(int(46 * e))
+            self.lbl_aiguille.setMinimumWidth(int(190 * e))
+            self._texte_aiguille(self.lbl_aiguille.text())
+            self.vue._placer_barre()
+            for wdg in self.findChildren(QWidget):
+                wdg.update()
+        self.colonne.setFixedWidth(int(min(560, max(300, w * 0.28))))
+        self.carte_verdict.setFixedHeight(int(min(400, max(150, h * 0.27))))
+        larg_col = int(min(560, max(300, w * 0.28)))
+        for b in self.boutons_cmd:
+            b.setMinimumHeight(40 if compact else int(min(72, max(48, h * 0.055))))
+            if b.touche is not None:               # la touche du clavier seulement s'il y a la place
+                b.touche.setVisible(larg_col >= 400)
+        marge = 10 if compact else 18
+        self.corps.setContentsMargins(marge, marge - 2, marge, marge - 2)
+        self.corps.setSpacing(marge)
+        self.bloc_titre.setVisible(w >= 1180)
+        self.lbl_date.setVisible(not compact)
+        self.boite_mat.setFixedWidth(120 if w < 1180 else 150)
+        self.boite_ref.setMinimumWidth(220 if w < 1180 else 300)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if hasattr(self, "colonne"):
+            self._adapter_taille()
+
 
     def _icone_theme(self):
         sombre = theme.theme_actuel == "sombre"
@@ -478,6 +539,7 @@ class Fenetre(QMainWindow):
     def _raccourcis(self):
         QShortcut(Qt.Key_F5, self, activated=self._controler_maintenant)
         QShortcut(Qt.Key_F2, self, activated=self._autre_prise)
+        QShortcut(Qt.Key_F8, self, activated=self._signaler)
         QShortcut(Qt.Key_Escape, self, activated=self._nouveau)
         QShortcut(Qt.Key_PageDown, self, activated=lambda: self._aiguille(+1))
         QShortcut(Qt.Key_PageUp, self, activated=lambda: self._aiguille(-1))
@@ -510,12 +572,14 @@ class Fenetre(QMainWindow):
         a_resultat = self.resultat is not None
         self.b_autre.setEnabled(bool(self.reference) and self.etat in ("resultat", "pret"))
         self.b_controler.setEnabled(bool(self.reference) and self.etat != "controle")
+        self.b_signaler.setEnabled(a_resultat and self.etat == "resultat" and not self.signale)
         self.b_prec.setEnabled(a_resultat and self.etat == "resultat")
         self.b_suiv.setEnabled(a_resultat and self.etat == "resultat")
 
     def _texte_aiguille(self, texte="", couleur=""):
         self.lbl_aiguille.setText(texte)
-        self.lbl_aiguille.setStyleSheet(f"font-size:13px; font-weight:700; color:{couleur or '#cbd5e1'};")
+        self.lbl_aiguille.setStyleSheet(f"font-size:{round(13 * theme.echelle)}px; font-weight:700; "
+                                        f"color:{couleur or '#cbd5e1'};")
 
     def _etapes(self, n):
         self.etapes.definir(n)
@@ -664,6 +728,31 @@ class Fenetre(QMainWindow):
         self.vue.vue_entiere()
         self._etat_attente()
 
+    def _signaler(self):
+        """Verdict jugé faux par l'opérateur : copie de la photo (brute + annotée + détail)
+        dans resultats\\a_verifier\\AAAA-MM-JJ\\, et mention dans le journal du jour.
+        Ces photos seront annotées puis ajoutées au dataset pour réentraîner le modèle."""
+        if self.etat != "resultat" or not self.resultat or self.signale:
+            return
+        r = self.resultat
+        dest = self.dossier_resultats / "a_verifier" / datetime.now().strftime("%Y-%m-%d")
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+            annote = str(r["fichier"])
+            for f in (annote, r.get("fichier_brut", ""), annote.replace("_annote.jpg", ".json")):
+                if f and os.path.exists(f):
+                    shutil.copy2(f, dest)
+        except Exception as e:
+            QMessageBox.warning(self, "Signaler", f"Copie impossible :\n{e}")
+            return
+        self.signale = True
+        if self.id_ligne:
+            rem = self.ed_rem.text().strip()
+            self.journal.modifier(self.id_ligne, remarque=(rem + " | " if rem else "") + "VERDICT SIGNALÉ FAUX")
+        self._bandeau(f"Photo signalée : copiée dans {dest}  ·  merci", "alerte")
+        self._boutons()
+        self.ed_ref.setFocus(); self.ed_ref.selectAll()
+
     def _enregistrer_champs(self):
         if self.id_ligne and self.journal.modifier(self.id_ligne, serie_lot=self.ed_serie.text().strip(),
                                                    remarque=self.ed_rem.text().strip()):
@@ -791,6 +880,7 @@ class Fenetre(QMainWindow):
         self.minuterie.stop()
         self.etat = "resultat"
         self.resultat = r
+        self.signale = False
         self.idx_aiguille = -1
         res = r["res"]
         nette = r["nettete"] >= self.seuil_nette

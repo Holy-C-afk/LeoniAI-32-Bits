@@ -4,6 +4,7 @@ Deux thèmes : « clair » (par défaut, blanc cassé) et « sombre » (noir, ac
 Le bouton ☀ / ☾ en haut à droite de l'écran passe de l'un à l'autre ; le choix est retenu.
 Les verdicts gardent toujours les mêmes couleurs : vert = OK, rouge = NOK, ambre = attention.
 """
+import re
 
 SOMBRE = {
     "fond": "#000000",
@@ -82,6 +83,7 @@ COULEURS = dict(CLAIR)
 ETATS = dict(ETATS_CLAIR)
 C = COULEURS
 theme_actuel = "clair"
+echelle = 1.0          # agrandissement des textes sur les grands écrans (1.0 à 1.6)
 
 
 def appliquer(nom):
@@ -96,7 +98,7 @@ def appliquer(nom):
 
 
 def feuille_style():
-    return f"""
+    css = f"""
 QWidget {{ color: {C['texte']}; font-family: 'Segoe UI'; font-size: 13px; }}
 QWidget#fond {{ background: {C['fond']}; }}
 QWidget#panneau, QScrollArea#defilement, QScrollArea#defilement > QWidget > QWidget {{ background: transparent; }}
@@ -146,14 +148,14 @@ QPushButton QLabel {{ background: transparent; border: none; }}
 QLabel#libelle_bouton {{ font-size: 14px; font-weight: 600; color: {C['texte']}; }}
 QLabel#touche {{ background: {C['surface3']}; border: 1px solid {C['bord']}; border-radius: 5px;
                  padding: 1px 6px; font-size: 11px; font-weight: 700; color: {C['texte_doux']}; }}
-QPushButton:disabled QLabel#libelle_bouton, QPushButton:disabled QLabel#touche {{ color: {C['texte_pale']}; }}
+QLabel#libelle_bouton:disabled, QLabel#touche:disabled {{ color: {C['texte_pale']}; }}
 QPushButton#principal {{ background: {C['accent']}; border-color: {C['accent']}; }}
 QPushButton#principal:hover {{ background: {C['accent_survol']}; }}
 QPushButton#principal QLabel#libelle_bouton {{ color: {C['accent_texte']}; font-weight: 700; }}
 QPushButton#principal QLabel#touche {{ background: rgba(0,0,0,0.12); border-color: rgba(0,0,0,0.18);
                                        color: {C['accent_texte']}; }}
 QPushButton#principal:disabled {{ background: {C['surface']}; border-color: {C['bord_doux']}; }}
-QPushButton#principal:disabled QLabel#libelle_bouton, QPushButton#principal:disabled QLabel#touche {{
+QPushButton#principal QLabel#libelle_bouton:disabled, QPushButton#principal QLabel#touche:disabled {{
     color: {C['texte_pale']}; background: transparent; }}
 QPushButton#lien {{ background: transparent; border: none; color: {C['texte_doux']}; font-size: 12px;
                     font-weight: 600; padding: 2px 4px; }}
@@ -162,6 +164,7 @@ QPushButton#theme {{ background: {C['surface2']}; border: 1px solid {C['bord']};
                      font-size: 17px; padding: 0; text-align: center; }}
 QPushButton#theme:hover {{ background: {C['surface3']}; }}
 
+QLabel#zoom_barre {{ font-size: 13px; font-weight: 600; color: #cbd5e1; background: transparent; }}
 QToolButton {{ background: transparent; border: none; color: #e5e7eb; font-size: 15px; font-weight: 700;
                border-radius: 8px; padding: 4px 10px; }}
 QToolButton:hover {{ background: rgba(255,255,255,0.12); }}
@@ -175,3 +178,5 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QToolTip {{ color: {C['texte']}; background: {C['surface2']}; border: 1px solid {C['bord']}; padding: 4px; }}
 QMessageBox {{ background: {C['surface']}; }}
 """
+    # textes plus grands sur les grands écrans
+    return re.sub(r"font-size: (\d+)px", lambda m: f"font-size: {round(int(m.group(1)) * echelle)}px", css)

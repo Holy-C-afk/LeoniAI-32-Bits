@@ -1,0 +1,11 @@
+# Bibliothèques du POSTE USINE (Windows 32 bits, Python 3.12 32 bits).
+# Pas de PyTorch / ultralytics (inexistants en 32 bits) : le modèle tourne en ONNX avec OpenCV
+# (models/best.onnx, créé sur le PC perso par scripts/exporter_onnx.py).
+numpy==2.5.5
+opencv-python==5.1.0.95
+PyYAML==6.0.4
+pyueye==4.96.952
+zxing-cpp==3.0.0
+PyQt5==5.15.11
+openpyxl==3.1.5
+pillow==13.0.0
