@@ -69,6 +69,7 @@ Les fichiers passent de l'un à l'autre par **clé USB**.
 - Éclairage fixe (anneau LED ou lumière diffuse).
 - Régler la mise au point dans MicroCapture (image la plus nette possible), puis serrer la vis.
 - Remplir **`config/references.yaml`** avec les vraies références : nombre d'aiguilles, pas (mm), longueur libre (mm), seuil (4°).
+- `seuils_aiguilles` (facultatif) : seuil propre à certaines aiguilles, `{numéro: {sens: degrés}}`, sens = `droite`, `gauche`, `haut` ou `bas` (côté où part la pointe sur l'image : le cercle est la pointe). Ignoré si une aiguille manque (numéros décalés). Le journal garde les seuils réellement appliqués.
 
 ### Étape B — Prendre les photos au poste (MicroCapture)
 - Prendre les photos avec **MicroCapture**, avec le même réglage et le même éclairage que la production.

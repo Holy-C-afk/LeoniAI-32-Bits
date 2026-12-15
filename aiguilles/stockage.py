@@ -54,7 +54,7 @@ class Archive:
                       matricule=matricule,
                       verdict=verdict, motif=res.motif, seuil_deg=res.seuil_deg, px_par_mm=res.px_par_mm,
                       aiguilles=[dict(num=i, angle_deg=round(a.angle_deg, 2), decalage_mm=round(a.decalage_mm, 3),
-                                      nok=a.nok, base=[round(v, 1) for v in a.base],
+                                      nok=a.nok, seuil_deg=a.seuil_deg or res.seuil_deg, base=[round(v, 1) for v in a.base],
                                       pointe=[round(v, 1) for v in a.pointe])
                                  for i, a in enumerate(res.aiguilles, 1)])
         (d / f"{base}.json").write_text(json.dumps(detail, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -69,7 +69,7 @@ class Archive:
             w.writerow([detail["horodatage"], self.poste, reference, verdict, res.motif,
                         len(res.aiguilles), res.nb_nok, res.nb_manquantes,
                         f"{max((a.angle_deg for a in res.aiguilles), default=0):.2f}",
-                        res.seuil_deg, str(f_annote)])
+                        res.seuils_texte, str(f_annote)])
         return f_annote
 
     def dossier_faisceau(self, nom):

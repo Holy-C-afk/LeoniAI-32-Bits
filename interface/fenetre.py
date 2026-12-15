@@ -1039,7 +1039,7 @@ class Fenetre(QMainWindow):
             controle_n=self.num_controle, prise=self.prise, serie_lot=self.ed_serie.text().strip(),
             remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK", motif=res.motif,
             nb_aiguilles=len(res.aiguilles), nb_nok=res.nb_nok, nb_manquantes=res.nb_manquantes,
-            angle_max_deg=f"{angle_max:.2f}", seuil_deg=res.seuil_deg, nettete=f"{r['nettete']:.0f}",
+            angle_max_deg=f"{angle_max:.2f}", seuil_deg=res.seuils_texte, nettete=f"{r['nettete']:.0f}",
             aiguilles_defaut=", ".join(f"n°{i} ({a.angle_deg:.1f}°)".replace(".", ",")
                                        for i, a in enumerate(res.aiguilles, 1) if a.nok),
             image_annotee=r["fichier"], image_brute=r.get("fichier_brut", "")))

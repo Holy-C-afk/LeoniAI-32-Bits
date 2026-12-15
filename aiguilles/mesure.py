@@ -16,6 +16,16 @@ class Aiguille:
     angle_deg: float = 0.0
     decalage_mm: float = 0.0
     nok: bool = False
+    seuil_deg: float = 0.0     # seuil appliqué à cette aiguille
+    ecart: tuple = (0.0, 0.0)  # écart pointe - base (px, sans la part commune) : x > 0 = vers la droite
+
+    @property
+    def sens(self):
+        """Côté vers lequel la pointe s'écarte de la base, vu sur l'image."""
+        x, y = self.ecart
+        if abs(x) >= abs(y):
+            return "droite" if x > 0 else "gauche"
+        return "bas" if y > 0 else "haut"
 
 
 @dataclass
@@ -36,6 +46,13 @@ class Resultat:
     @property
     def ok(self):
         return self.nb_nok == 0 and self.nb_manquantes == 0 and len(self.aiguilles) > 0
+
+    @property
+    def seuils_texte(self):
+        """Seuils réellement appliqués, pour le journal : « 3 » ou « 3 (n°8 : 7) »."""
+        part = [f"n°{i} : {a.seuil_deg:g}" for i, a in enumerate(self.aiguilles, 1)
+                if a.seuil_deg and a.seuil_deg != self.seuil_deg]
+        return f"{self.seuil_deg:g}" + (f" ({', '.join(part)})" if part else "")
 
     @property
     def motif(self):
@@ -136,7 +153,8 @@ def mesurer_face(pins, seuil_deg, pas_mm, longueur_mm, nb_attendu=0, compenser=T
     for (b, p), r in zip(pins, resid):
         dep = float(np.linalg.norm(r)) / res.px_par_mm
         ang = math.degrees(math.asin(min(dep / longueur_mm, 1.0)))
-        res.aiguilles.append(Aiguille(tuple(b), tuple(p), ang, dep, ang > seuil_deg))
+        res.aiguilles.append(Aiguille(tuple(b), tuple(p), ang, dep, ang > seuil_deg,
+                                      ecart=(float(r[0]), float(r[1]))))
     return res
 
 
@@ -155,8 +173,23 @@ def mesurer_profil(pins, seuil_deg, nb_attendu=0, ref_angle=None):
     return res
 
 
+def _seuils_par_aiguille(res, seuils):
+    """Seuil propre à certaines aiguilles : {numéro: {sens: degrés}} avec
+    sens = droite, gauche, haut ou bas, ou {numéro: degrés} pour tous les sens. Seulement si toutes les
+    aiguilles attendues sont vues : sinon les numéros sont décalés et le seuil général reste."""
+    complet = not res.nb_attendu or len(res.aiguilles) == res.nb_attendu
+    seuils = {int(k): v for k, v in (seuils or {}).items()} if complet else {}
+    for i, a in enumerate(res.aiguilles, 1):
+        s = seuils.get(i, res.seuil_deg)
+        a.seuil_deg = float(s.get(a.sens, res.seuil_deg) if isinstance(s, dict) else s)
+        a.nok = abs(a.angle_deg) > a.seuil_deg
+    return res
+
+
 def mesurer(pins, params):
     if params.get("vue", "face") == "profil":
-        return mesurer_profil(pins, params["seuil_deg"], params.get("nb_aiguilles", 0))
-    return mesurer_face(pins, params["seuil_deg"], params["pas_mm"], params["longueur_mm"],
-                        params.get("nb_aiguilles", 0))
+        res = mesurer_profil(pins, params["seuil_deg"], params.get("nb_aiguilles", 0))
+    else:
+        res = mesurer_face(pins, params["seuil_deg"], params["pas_mm"], params["longueur_mm"],
+                           params.get("nb_aiguilles", 0))
+    return _seuils_par_aiguille(res, params.get("seuils_aiguilles"))

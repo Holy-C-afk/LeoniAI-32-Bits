@@ -2,7 +2,7 @@
 import math, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from aiguilles.mesure import mesurer_face
+from aiguilles.mesure import mesurer, mesurer_face
 
 
 def grille(nx=8, ny=2, pas_px=110.0, perspective=0.03):
@@ -44,6 +44,27 @@ def test_manquante_nok():
     pins = grille()[:-1]
     res = mesurer_face(pins, 4, 2.2, 5, nb_attendu=16)
     assert not res.ok and res.nb_manquantes == 1
+
+
+def _pliee(num, deg, nb=16):
+    pins = grille()[:nb]
+    b, p = pins[num - 1]
+    pins[num - 1] = [b, (p[0] + 5 * math.sin(math.radians(deg)) * 50, p[1])]
+    return mesurer(pins, dict(seuil_deg=3, pas_mm=2.2, longueur_mm=5, nb_aiguilles=16,
+                              seuils_aiguilles={8: {"droite": 7}, 16: {"droite": 7}}))
+
+
+def test_seuil_par_aiguille():
+    assert _pliee(8, 6).ok and _pliee(16, 6).ok      # seuil propre à ces aiguilles
+    assert not _pliee(7, 6).ok                       # les autres gardent le seuil général
+    assert not _pliee(8, 9).ok                       # au-delà de leur seuil : NOK
+    assert not _pliee(8, -6).ok and not _pliee(16, -6).ok   # vers la gauche : seuil général
+    assert _pliee(8, 6).seuils_texte.startswith("3 (n°8 : 7")
+
+
+def test_seuil_par_aiguille_ignore_si_manquante():
+    r = _pliee(8, 6, nb=15)                          # numéros peut-être décalés : seuil général
+    assert r.nb_nok == 1 and r.nb_manquantes == 1
 
 
 if __name__ == "__main__":
