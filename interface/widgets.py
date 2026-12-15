@@ -156,28 +156,47 @@ class CarteVerdict(QWidget):
         dessiner_icone(p, ci, ri, self.genre, blanc, self.angle)
 
         y = ci.y() + ri + 6
-        # titre
-        taille = (min(84, h * .36) if self.grand else min(26, h * .14)) * self.echelle
-        f = police(taille, QFont.Black if self.grand else QFont.Bold)
-        if self.grand:              # titre long (FAISCEAU NOK) : on réduit pour tenir en largeur
-            largeur = QFontMetrics(f).horizontalAdvance(self.titre)
-            if largeur > r.width() - 36:
-                f.setPixelSize(max(12, int(f.pixelSize() * (r.width() - 36) / largeur)))
-        p.setFont(f)
+        # Le détail passe d'abord : sa police rétrécit si besoin, puis le titre prend la place restante
+        # (tailles calculées sans l'effet « pop », pour que rien ne bouge pendant l'animation)
+        options = int(Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap)
+        larg, bas = r.width() - 32, r.bottom() - 12
+        taille = min(84, h * .36) if self.grand else min(26, h * .14)
+        graisse = QFont.Black if self.grand else QFont.Bold
+
+        def hauteur(f, texte):
+            return QFontMetrics(f).boundingRect(QRectF(0, 0, larg, 2000).toRect(), options, texte).height()
+
+        def police_titre(px):
+            f = police(px, graisse)
+            if self.grand:          # titre long (FAISCEAU NOK) : tient en largeur
+                l_titre = QFontMetrics(f).horizontalAdvance(self.titre)
+                if l_titre > larg:
+                    f.setPixelSize(max(12, int(f.pixelSize() * larg / l_titre)))
+            return f
+
+        for px_detail in (15, 14, 13, 12, 11, 10):
+            fd = police(px_detail, QFont.DemiBold)
+            hd = hauteur(fd, self.detail) if self.detail else 0
+            px = taille
+            while px > taille * .55 and y + hauteur(police_titre(px), self.titre) + 4 + hd > bas:
+                px -= 1
+            ft = police_titre(px)
+            ht = hauteur(ft, self.titre)
+            if y + ht + 4 + hd <= bas:
+                break
+        zone_titre = QRectF(r.left() + 16, y, larg, ht)
         p.setPen(blanc)
-        fm = QFontMetrics(f)
-        zone_titre = QRectF(r.left() + 14, y, r.width() - 28, fm.height() * (1 if self.grand else 2.1))
         if self.grand:
-            p.drawText(zone_titre, Qt.AlignHCenter | Qt.AlignVCenter, self.titre)
+            f = QFont(ft)
+            f.setPixelSize(max(8, int(ft.pixelSize() * self.echelle)))
+            p.setFont(f)
+            p.drawText(zone_titre, Qt.AlignCenter | Qt.TextDontClip, self.titre)
         else:
-            p.drawText(zone_titre, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.titre)
-            zone_titre.setHeight(QFontMetrics(f).boundingRect(zone_titre.toRect(), Qt.TextWordWrap,
-                                                               self.titre).height())
-        # détail
-        p.setFont(police(15, QFont.DemiBold))
+            p.setFont(ft)
+            p.drawText(zone_titre, options, self.titre)
+        p.setFont(fd)
         p.setPen(QColor(255, 255, 255, 225))
-        zd = QRectF(r.left() + 16, zone_titre.bottom() + 6, r.width() - 32, r.bottom() - zone_titre.bottom() - 14)
-        p.drawText(zd, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.detail)
+        p.drawText(QRectF(r.left() + 16, zone_titre.bottom() + 4, larg, hd + 2), options, self.detail)
         p.end()
 
 

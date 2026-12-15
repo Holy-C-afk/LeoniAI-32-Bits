@@ -1014,9 +1014,9 @@ class Fenetre(QMainWindow):
                              else f"Les {fx['n']} connecteurs sont OK"),
                           "nok" if nok else "ok", grand=True)
         elif res.ok:
-            self._verdict("OK", (num + "   ·   " if num else "") + detail, "ok", grand=True)
+            self._verdict("OK", (num + "\n" if num else "") + detail, "ok", grand=True)
         else:
-            self._verdict("NOK", (num + " : " if num else "") + detail, "nok", grand=True)
+            self._verdict("NOK", (num + "\n" if num else "") + detail, "nok", grand=True)
         self.vue.definir_etiquette(f"PHOTO CONTRÔLÉE  ·  {'OK' if res.ok else 'NOK'}",
                                    COULEURS["vert_vif"] if res.ok else COULEURS["rouge_vif"])
         self.grille.definir([(a.angle_deg, a.nok) for a in res.aiguilles])
