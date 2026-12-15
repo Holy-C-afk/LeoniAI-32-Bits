@@ -221,7 +221,7 @@ class Fenetre(QMainWindow):
         self.et_imprimante = str(cfg_et.get("imprimante") or "").strip()    # vide = imprimante par défaut de Windows
         self.et_largeur = float(cfg_et.get("largeur_mm", 60))
         self.et_hauteur = float(cfg_et.get("hauteur_mm", 40))
-        self.et_code = str(cfg_et.get("code", "datamatrix"))
+        self.et_code = str(cfg_et.get("code", "qr"))
         self.et_auto = bool(cfg_et.get("impression_auto", False))     # imprimer toute seule en fin de faisceau
         self.dernier_faisceau = None   # faisceau terminé (verdict connu), imprimable
         self.fx = None                 # faisceau en cours : référence, compteur, n, courant, verdicts
@@ -693,6 +693,7 @@ class Fenetre(QMainWindow):
     # ------------------------------------------------------------------ faisceau
     def _nouveau_faisceau(self, reference, compteur, etiquette=""):
         self._fermer_faisceau()
+        self.dernier_faisceau = None      # l'étiquette précédente n'est plus imprimable
         n = self.refs.params(reference).get("nb_connecteurs", self.nb_connecteurs)
         nom = propre(reference) + "_" + (propre(compteur) or datetime.now().strftime("%Y%m%d_%H%M%S"))
         self.fx = dict(reference=reference, compteur=compteur, etiquette=etiquette, n=max(1, int(n)), courant=1,
@@ -723,8 +724,8 @@ class Fenetre(QMainWindow):
 
     def _enregistrer_faisceau(self, fx, verdict):
         v = fx["verdicts"]
-        if verdict in ("OK", "NOK"):
-            self.dernier_faisceau = dict(fx, verdicts=dict(v), verdict=verdict)
+        # seule une étiquette de faisceau OK peut être imprimée : un faisceau NOK n'a pas d'étiquette
+        self.dernier_faisceau = dict(fx, verdicts=dict(v), verdict="OK") if verdict == "OK" else None
         fx["id_ligne"] = self.journal.faisceau(dict(
             poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"],
             etiquette=fx["etiquette"], nb_connecteurs=fx["n"],
@@ -743,7 +744,7 @@ class Fenetre(QMainWindow):
         """Imprime l'étiquette du dernier faisceau terminé (référence, compteur, code-barres, verdict)."""
         fx = self.dernier_faisceau
         if not fx:
-            self._bandeau("Rien à imprimer : terminez d'abord un faisceau", "alerte")
+            self._bandeau("Pas d'étiquette : seul un faisceau terminé et OK s'imprime", "alerte")
             return
         try:
             d = etiq.donnees_faisceau(fx, fx["verdict"], self.nom_poste)

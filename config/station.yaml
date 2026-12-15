@@ -38,9 +38,9 @@ interface:
   matricule: false       # true = l'opérateur doit saisir son matricule
 
 etiquette:
-  # Impression de l'étiquette du faisceau terminé : bouton « Imprimer » ou touche F9.
+  # Impression de l'étiquette d'un faisceau terminé ET OK : bouton « Imprimer l'étiquette » ou touche F9.
   imprimante: ""         # nom exact de l'imprimante dans Windows ; vide = imprimante par défaut
   largeur_mm: 60         # taille de l'étiquette (mm)
   hauteur_mm: 40
-  code: datamatrix       # datamatrix | qr | code128 (selon ce que lit votre douchette)
+  code: qr               # qr | datamatrix | code128 (selon ce que lit votre douchette)
   impression_auto: false # true = imprime toute seule à la fin de chaque faisceau
