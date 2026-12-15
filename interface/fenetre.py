@@ -396,12 +396,7 @@ class Fenetre(QMainWindow):
 
         # Faisceau : une case par connecteur
         self.lbl_info_fx = etiquette("", "info_carte"); self.lbl_info_fx.setMinimumWidth(0)
-        self.b_imprimer = QPushButton("Imprimer", objectName="lien")
-        self.b_imprimer.setCursor(Qt.PointingHandCursor); self.b_imprimer.setFocusPolicy(Qt.NoFocus)
-        self.b_imprimer.setToolTip("Imprimer l'étiquette du faisceau terminé  (F9)")
-        self.b_imprimer.clicked.connect(self._imprimer)
-        zone_info = QWidget(); hz = QHBoxLayout(zone_info); hz.setContentsMargins(0, 0, 0, 0); hz.setSpacing(10)
-        hz.addWidget(self.lbl_info_fx); hz.addWidget(self.b_imprimer)
+        zone_info = self.lbl_info_fx
         c, cv_ = carte("FAISCEAU", zone_info)
         self.vue_fx = Faisceau()
         cv_.addWidget(self.vue_fx)
@@ -495,8 +490,12 @@ class Fenetre(QMainWindow):
         self.b_nouveau.clicked.connect(self._nouveau)
         g.addWidget(self.b_controler, 0, 0); g.addWidget(self.b_signaler, 0, 1)
         g.addWidget(self.b_autre, 1, 0); g.addWidget(self.b_nouveau, 1, 1)
+        self.b_imprimer = bouton("Imprimer l'étiquette", "F9", "Imprimer l'étiquette du faisceau terminé "
+                                 "(référence, compteur, code-barres, verdict)")
+        self.b_imprimer.clicked.connect(self._imprimer)
+        g.addWidget(self.b_imprimer, 2, 0, 1, 2)
         col.addLayout(g)
-        self.boutons_cmd = (self.b_controler, self.b_signaler, self.b_autre, self.b_nouveau)
+        self.boutons_cmd = (self.b_controler, self.b_signaler, self.b_autre, self.b_nouveau, self.b_imprimer)
         self.colonne = colonne
         colonne.setFixedWidth(LARGEUR_PANNEAU)
         return colonne
@@ -607,6 +606,7 @@ class Fenetre(QMainWindow):
         self.b_autre.setEnabled(bool(self.reference) and self.etat in ("resultat", "pret"))
         self.b_controler.setEnabled(bool(self.reference) and self.etat != "controle")
         self.b_signaler.setEnabled(a_resultat and self.etat == "resultat" and not self.signale)
+        self.b_imprimer.setEnabled(bool(self.dernier_faisceau))
         self.b_prec.setEnabled(a_resultat and self.etat == "resultat")
         self.b_suiv.setEnabled(a_resultat and self.etat == "resultat")
 
