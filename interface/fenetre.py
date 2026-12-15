@@ -33,6 +33,7 @@ from aiguilles.detecteur import DetecteurPoints
 from aiguilles.reference import decouper_etiquette, nettoyer
 from aiguilles.stockage import Archive, propre
 
+from . import etiquette as etiq
 from .acquisition import Acquisition
 from .journal import Journal
 from . import theme
@@ -216,6 +217,13 @@ class Fenetre(QMainWindow):
         self.reessai_s = float(cfg_ui.get("reessai_mal_place_s", 2.0))
         # sans douchette : référence utilisée d'office, la photo part dès qu'un connecteur est posé
         self.nb_connecteurs = int(cfg_ui.get("nb_connecteurs", 6))   # par faisceau, si absent de references.yaml
+        cfg_et = self.cfg.get("etiquette") or {}                       # impression de l'étiquette du faisceau
+        self.et_imprimante = str(cfg_et.get("imprimante") or "").strip()    # vide = imprimante par défaut de Windows
+        self.et_largeur = float(cfg_et.get("largeur_mm", 60))
+        self.et_hauteur = float(cfg_et.get("hauteur_mm", 40))
+        self.et_code = str(cfg_et.get("code", "datamatrix"))
+        self.et_auto = bool(cfg_et.get("impression_auto", False))     # imprimer toute seule en fin de faisceau
+        self.dernier_faisceau = None   # faisceau terminé (verdict connu), imprimable
         self.fx = None                 # faisceau en cours : référence, compteur, n, courant, verdicts
         self.avec_matricule = bool(cfg_ui.get("matricule", False))   # pas de matricule au poste
         self.ref_auto = "" if args.simulation else str(cfg_ui.get("reference_auto") or "").strip()
@@ -388,7 +396,13 @@ class Fenetre(QMainWindow):
 
         # Faisceau : une case par connecteur
         self.lbl_info_fx = etiquette("", "info_carte"); self.lbl_info_fx.setMinimumWidth(0)
-        c, cv_ = carte("FAISCEAU", self.lbl_info_fx)
+        self.b_imprimer = QPushButton("Imprimer", objectName="lien")
+        self.b_imprimer.setCursor(Qt.PointingHandCursor); self.b_imprimer.setFocusPolicy(Qt.NoFocus)
+        self.b_imprimer.setToolTip("Imprimer l'étiquette du faisceau terminé  (F9)")
+        self.b_imprimer.clicked.connect(self._imprimer)
+        zone_info = QWidget(); hz = QHBoxLayout(zone_info); hz.setContentsMargins(0, 0, 0, 0); hz.setSpacing(10)
+        hz.addWidget(self.lbl_info_fx); hz.addWidget(self.b_imprimer)
+        c, cv_ = carte("FAISCEAU", zone_info)
         self.vue_fx = Faisceau()
         cv_.addWidget(self.vue_fx)
         self.lbl_fx = souple(etiquette("", "aide")); self.lbl_fx.setWordWrap(True)
@@ -559,6 +573,7 @@ class Fenetre(QMainWindow):
         QShortcut(Qt.Key_F5, self, activated=self._controler_maintenant)
         QShortcut(Qt.Key_F2, self, activated=self._autre_prise)
         QShortcut(Qt.Key_F8, self, activated=self._signaler)
+        QShortcut(Qt.Key_F9, self, activated=self._imprimer)
         QShortcut(Qt.Key_Escape, self, activated=self._nouveau)
         QShortcut(Qt.Key_PageDown, self, activated=lambda: self._aiguille(+1))
         QShortcut(Qt.Key_PageUp, self, activated=lambda: self._aiguille(-1))
@@ -708,6 +723,8 @@ class Fenetre(QMainWindow):
 
     def _enregistrer_faisceau(self, fx, verdict):
         v = fx["verdicts"]
+        if verdict in ("OK", "NOK"):
+            self.dernier_faisceau = dict(fx, verdicts=dict(v), verdict=verdict)
         fx["id_ligne"] = self.journal.faisceau(dict(
             poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"],
             etiquette=fx["etiquette"], nb_connecteurs=fx["n"],
@@ -721,6 +738,23 @@ class Fenetre(QMainWindow):
                 + [f"Connecteur {k} : {'OK' if v[k] else 'NOK'}" for k in sorted(v)])
         except OSError as e:
             print("Résumé du faisceau non écrit :", e)
+
+    def _imprimer(self, *_):
+        """Imprime l'étiquette du dernier faisceau terminé (référence, compteur, code-barres, verdict)."""
+        fx = self.dernier_faisceau
+        if not fx:
+            self._bandeau("Rien à imprimer : terminez d'abord un faisceau", "alerte")
+            return
+        try:
+            d = etiq.donnees_faisceau(fx, fx["verdict"], self.nom_poste)
+            img = etiq.dessiner(d, self.et_largeur, self.et_hauteur, self.et_code)
+            cible = etiq.imprimer(img, self.et_largeur, self.et_hauteur, self.et_imprimante)
+        except Exception as e:
+            self._bandeau(f"Impression impossible : {e}", "erreur")
+            return
+        self._bandeau(f"Étiquette imprimée sur {cible}  ·  {fx['reference']}  n°{fx['compteur']}  ·  "
+                      f"faisceau {fx['verdict']}", "ok" if fx["verdict"] == "OK" else "nok")
+        self.ed_ref.setFocus(); self.ed_ref.selectAll()
 
     def _maj_faisceau(self):
         fx = self.fx
@@ -1047,6 +1081,8 @@ class Fenetre(QMainWindow):
         self._maj_faisceau()
         self._boutons()
         self.ed_ref.setFocus(); self.ed_ref.selectAll()   # prêt pour le scan suivant
+        if self.et_auto and fx and self._faisceau_fini():
+            QTimer.singleShot(400, self._imprimer)
 
     def closeEvent(self, e):
         self.acq.arreter()
