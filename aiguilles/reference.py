@@ -24,7 +24,8 @@ def decouper_etiquette(texte, references_connues=()):
     """
     texte = (texte or "").strip()
     # Étiquette Leoni : référence + "T" + compteur AAMMJJhhmmss, ex. 293891156RT261214123423
-    m = re.match(r"^([A-Za-z0-9]+?)T(\d{12})$", nettoyer(texte))
+    # (la lettre C finale est ajoutée par ce poste sur l'étiquette qu'il imprime)
+    m = re.match(r"^([A-Za-z0-9]+?)T(\d{12})C?$", nettoyer(texte))
     if m:
         return m.group(1), m.group(2)
     for ref in sorted((str(r) for r in references_connues), key=len, reverse=True):

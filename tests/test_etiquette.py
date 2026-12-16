@@ -19,3 +19,7 @@ def test_etiquette_leoni():
     # DataMatrix du faisceau : REF 293891156R, compteur = date/heure 14.12.26 12:34:23
     assert decouper_etiquette("293891156RT261214123423") == ("293891156R", "261214123423")
     assert decouper_etiquette(" 293891156RT261214123423\r\n", ["293891156R"]) == ("293891156R", "261214123423")
+
+
+def test_etiquette_avec_lettre_c():
+    assert decouper_etiquette("293891156RT261215204111C") == ("293891156R", "261215204111")

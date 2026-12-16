@@ -11,27 +11,28 @@ import csv
 from datetime import datetime
 from pathlib import Path
 
-COLONNES = ["id", "date", "heure", "poste", "matricule", "reference", "compteur", "connecteur",
+COLONNES = ["id", "date", "heure", "poste", "matricule", "equipe", "reference", "compteur", "connecteur",
             "etiquette", "controle_n", "prise",
             "serie_lot", "remarque", "verdict", "motif", "nb_aiguilles", "nb_nok", "nb_manquantes",
             "angle_max_deg", "aiguilles_defaut", "seuil_deg", "nettete", "image_annotee", "image_brute"]
 
 # Ordre des colonnes dans Excel ("apercu" = miniature de l'image annotée)
-COLONNES_EXCEL = ["date", "heure", "reference", "compteur", "connecteur", "controle_n", "prise",
+COLONNES_EXCEL = ["date", "heure", "matricule", "equipe", "reference", "compteur", "connecteur", "controle_n", "prise",
                   "serie_lot", "remarque",
                   "verdict", "apercu", "motif", "aiguilles_defaut", "angle_max_deg", "nb_aiguilles", "nb_nok",
                   "nb_manquantes", "seuil_deg", "nettete", "poste", "image_annotee", "image_brute"]
 LARGEUR_APERCU = 200      # pixels
 
 # Une ligne par faisceau dans  resultats/interface/faisceaux_AAAA-MM-JJ.csv
-COLONNES_FAISCEAU = ["id", "date", "heure", "poste", "reference", "compteur", "etiquette", "nb_connecteurs",
+COLONNES_FAISCEAU = ["id", "date", "heure", "poste", "matricule", "equipe", "reference", "compteur", "etiquette", "nb_connecteurs",
                      "nb_ok", "nb_nok", "verdict", "connecteurs_nok"]
-TITRES_FAISCEAU = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "reference": "Référence",
+TITRES_FAISCEAU = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "matricule": "Matricule",
+                   "equipe": "Équipe", "reference": "Référence",
                    "compteur": "Compteur", "etiquette": "Étiquette lue", "nb_connecteurs": "Connecteurs", "nb_ok": "OK", "nb_nok": "NOK",
                    "verdict": "Verdict faisceau", "connecteurs_nok": "Connecteurs NOK"}
 
 TITRES = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "matricule": "Matricule",
-          "reference": "Référence", "compteur": "Compteur faisceau", "connecteur": "Connecteur", "etiquette": "Étiquette lue",
+          "equipe": "Équipe", "reference": "Référence", "compteur": "Compteur faisceau", "connecteur": "Connecteur", "etiquette": "Étiquette lue",
           "controle_n": "Contrôle n°", "prise": "Prise",
           "serie_lot": "N° série / lot", "remarque": "Remarque", "verdict": "Verdict", "motif": "Motif",
           "nb_aiguilles": "Aiguilles vues", "nb_nok": "Aiguilles NOK", "nb_manquantes": "Manquantes",

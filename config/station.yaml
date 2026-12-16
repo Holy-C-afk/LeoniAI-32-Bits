@@ -35,12 +35,19 @@ interface:
   # Mettre null pour revenir au scan de la référence.
   reference_auto: defaut
   nb_connecteurs: 6      # connecteurs par faisceau (sauf si nb_connecteurs est donné dans references.yaml)
-  matricule: false       # true = l'opérateur doit saisir son matricule
+  matricule: true       # l'opérateur saisit son matricule et son équipe avant de contrôler
 
 etiquette:
   # Impression de l'étiquette d'un faisceau terminé ET OK : bouton « Imprimer l'étiquette » ou touche F9.
-  imprimante: ""         # nom exact de l'imprimante dans Windows ; vide = imprimante par défaut
-  largeur_mm: 60         # taille de l'étiquette (mm)
-  hauteur_mm: 40
-  code: qr               # qr | datamatrix | code128 (selon ce que lit votre douchette)
-  impression_auto: false # true = imprime toute seule à la fin de chaque faisceau
+  imprimante: "TSC TTP-244 Pro"  # nom exact de l'imprimante dans Windows ; vide = imprimante par défaut
+  largeur_mm: 45         # taille de l'étiquette (mm)
+  hauteur_mm: 75
+  code: datamatrix       # datamatrix (comme l'étiquette de l'usine) | qr | code128
+  impression_auto: true  # imprime toute seule à la fin de chaque faisceau OK (jamais un NOK)
+  suffixe: C             # lettre ajoutée à la fin du code imprimé
+  # texte de l'étiquette
+  site: "LEONI AIN SBAA MOROCCO"
+  prefixe_ref: "CA-"     # ajouté devant la référence (rien n'est gardé à partir d'un « / »)
+  module: "Module Slave 1 BTJ"
+  bol: ""                # ex. "BOL 1" ; vide = pas imprimé
+  marge_haut_mm: 4       # marge blanche en haut de l'étiquette
