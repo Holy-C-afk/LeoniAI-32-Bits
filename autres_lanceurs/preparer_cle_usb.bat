@@ -1,10 +1,10 @@
 @echo off
 REM A LANCER SUR LE PC PERSO (avec internet).
-REM Prepare le dossier cle_usb\LeoniMl pour le POSTE USINE (Windows 32 bits, sans internet) :
+REM Prepare le dossier cle_usb\LeoniMl_32bits pour le POSTE USINE (Windows 32 bits, sans internet) :
 REM le programme, le modele en ONNX, Python 3.12 32 bits et les bibliotheques 32 bits.
-REM Ensuite : copier le dossier cle_usb\LeoniMl sur la cle USB.
+REM Ensuite : copier le dossier cle_usb\LeoniMl_32bits sur la cle USB.
 cd /d %~dp0..
-set SORTIE=%CD%\cle_usb\LeoniMl
+set SORTIE=%CD%\cle_usb\LeoniMl_32bits
 set PYVER=3.12.10
 if not exist models\best.pt (
   echo ERREUR : models\best.pt est absent.

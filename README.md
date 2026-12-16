@@ -46,8 +46,8 @@ inspection_aiguilles/
 
 ### Poste usine sans internet (clé USB)
 Le poste usine est en **Windows 32 bits** : PyTorch n'y existe pas. Le modèle y tourne au format **ONNX** (`models\best.onnx`), lu par OpenCV seul, avec exactement les mêmes résultats (vérifié sur 71 photos). Le programme choisit tout seul : sans ultralytics, il prend `best.onnx` posé à côté de `best.pt`.
-1. **Sur le PC perso** (avec internet) : double-cliquer `autres_lanceurs\preparer_cle_usb.bat`. Il exporte `best.pt` en `best.onnx` (`scripts\exporter_onnx.py`) et crée `cle_usb\LeoniMl\` : le programme, le modèle ONNX, Python 3.12 32 bits et les bibliothèques 32 bits de `requirements_poste32.txt` (environ 140 Mo, dans `paquets\`). À refaire après chaque nouvel entraînement.
-2. Copier le dossier `cle_usb\LeoniMl` sur la clé USB, puis au poste le coller dans `C:\`.
+1. **Sur le PC perso** (avec internet) : double-cliquer `autres_lanceurs\preparer_cle_usb.bat`. Il exporte `best.pt` en `best.onnx` (`scripts\exporter_onnx.py`) et crée `cle_usb\LeoniMl_32bits\` : le programme, le modèle ONNX, Python 3.12 32 bits et les bibliothèques 32 bits de `requirements_poste32.txt` (environ 140 Mo, dans `paquets\`). À refaire après chaque nouvel entraînement.
+2. Copier le dossier `cle_usb\LeoniMl_32bits` sur la clé USB, puis au poste le coller dans `C:\`.
 3. **Au poste** : double-cliquer `C:\LeoniMl\autres_lanceurs\installer_hors_ligne.bat`. Il installe Python si besoin, les bibliothèques sans réseau, et crée le raccourci « Controle aiguilles » sur le bureau.
 4. Régler la caméra dans `config\station.yaml` (`type: webcam` si la caméra marche avec MicroCapture Plus), fermer MicroCapture Plus, lancer le raccourci.
 
