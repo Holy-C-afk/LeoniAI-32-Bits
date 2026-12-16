@@ -24,7 +24,7 @@ robocopy . "%SORTIE%" /E /NFL /NDL /NJH /NJS /NP ^
       captures_interface cle_usb __pycache__ runs paquets outils_onnx ^
       demo essai_photos scripts tests MPR validation ^
   /XF *.lnk *.md *.pt requirements_poste.txt requirements.txt .gitignore .gitkeep entrainement_log.txt ^
-      TEST_SANS_CAMERA.bat demo.bat demo_interface.bat installer.bat lancer_poste.bat preparer_cle_usb.bat
+      TEST_SANS_CAMERA.bat demo.bat demo_interface.bat installer.bat lancer_poste.bat preparer_cle_usb.bat preparer_cle_usb_64.bat installer_hors_ligne_64.bat
 if errorlevel 8 goto erreur
 
 echo [3/4] Telechargement des bibliotheques 32 bits ...
