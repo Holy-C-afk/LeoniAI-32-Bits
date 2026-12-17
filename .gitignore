@@ -40,3 +40,7 @@ requirements_poste.txt
 *.lnk
 outils_onnx/
 diagnostic.txt
+
+# QR des superviseurs (codes secrets, propres au poste)
+config/superviseurs.yaml
+superviseurs/

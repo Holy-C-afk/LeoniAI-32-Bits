@@ -108,24 +108,26 @@ QScrollArea#defilement {{ border: none; }}
 QFrame#entete {{ background: {C['surface']}; border-bottom: 1px solid {C['bord_doux']}; }}
 QLabel#titre {{ font-size: 17px; font-weight: 700; letter-spacing: 0.5px; }}
 QLabel#sous_titre {{ font-size: 12px; color: {C['texte_doux']}; }}
-QLabel#horloge {{ font-size: 22px; font-weight: 300; color: {C['texte']}; }}
+QLabel#horloge {{ font-size: 17px; font-weight: 300; color: {C['texte']}; }}
 QLabel#date {{ font-size: 11px; color: {C['texte_doux']}; }}
-QLabel#etiquette_champ {{ font-size: 10px; font-weight: 700; letter-spacing: 1.2px; color: {C['texte_doux']}; }}
+QLabel#etiquette_champ {{ font-size: 9px; font-weight: 700; letter-spacing: 1px; color: {C['texte_doux']}; }}
 
 QFrame#boite_champ {{ background: {C['surface2']}; border: 1px solid {C['bord']}; border-radius: 10px; }}
 QFrame#boite_champ[actif="true"] {{ border: 2px solid {C['accent']}; }}
 QFrame#boite_champ QLabel {{ background: transparent; }}
+QFrame#boite_champ:disabled {{ background: transparent; border: 1px dashed {C['bord']}; }}
+QLineEdit:disabled {{ color: {C['texte']}; }}
 QLineEdit {{ background: transparent; color: {C['texte']}; border: none; padding: 0;
              selection-background-color: {C['accent']}; selection-color: white; }}
-QLineEdit#champ_ref {{ font-size: 22px; font-weight: 700; }}
-QLineEdit#champ_mat {{ font-size: 18px; font-weight: 600; }}
+QLineEdit#champ_ref {{ font-size: 17px; font-weight: 700; }}
+QLineEdit#champ_mat {{ font-size: 16px; font-weight: 600; }}
 QLineEdit#champ_petit {{ background: {C['surface2']}; border: 1px solid {C['bord']}; border-radius: 8px;
                          font-size: 13px; padding: 6px 9px; }}
 QLineEdit#champ_petit:focus {{ border: 1px solid {C['accent']}; }}
 
 /* Barre d'état */
 QFrame#barre_etat {{ background: {C['surface']}; border-bottom: 1px solid {C['bord_doux']}; }}
-QLabel#texte_etat {{ font-size: 15px; font-weight: 600; }}
+QLabel#texte_etat {{ font-size: 13px; font-weight: 600; }}
 
 /* Image */
 QFrame#cadre_image {{ background: {C['image']}; border: 1px solid {C['bord_doux']}; border-radius: 14px; }}
@@ -160,7 +162,7 @@ QPushButton#principal QLabel#libelle_bouton:disabled, QPushButton#principal QLab
 QPushButton#lien {{ background: transparent; border: none; color: {C['texte_doux']}; font-size: 12px;
                     font-weight: 600; padding: 2px 4px; }}
 QPushButton#lien:hover {{ color: {C['accent']}; }}
-QPushButton#theme {{ background: {C['surface2']}; border: 1px solid {C['bord']}; border-radius: 19px;
+QPushButton#theme {{ background: {C['surface2']}; border: 1px solid {C['bord']}; border-radius: 15px;
                      font-size: 17px; padding: 0; text-align: center; }}
 QPushButton#theme:hover {{ background: {C['surface3']}; }}
 

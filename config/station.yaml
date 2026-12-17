@@ -30,10 +30,14 @@ affichage:
   duree_verdict_ms: 0      # 0 = verdict affiché jusqu'à une touche ; ex. 3000 = 3 s puis connecteur suivant
 
 interface:
+  delai_superviseur_s: 60  # temps laissé au superviseur pour scanner son QR après la touche 4
+  photo_auto: false      # false = contrôle manuel (touche 7) ; true = photo automatique
+  matricule_chiffres: 4  # le matricule est validé dès ce nombre de chiffres (pavé sans Entrée)
+  stable_s: 1.0          # connecteur immobile pendant ce temps (secondes) avant la photo automatique
   # Sans douchette ni étiquette : référence utilisée d'office (clé de references.yaml).
   # La photo est prise dès qu'un connecteur est posé, sans scan ni matricule.
   # Mettre null pour revenir au scan de la référence.
-  reference_auto: defaut
+  reference_auto: ""     # "" = étiquette obligatoire ; "defaut" = contrôle sans étiquette
   nb_connecteurs: 6      # connecteurs par faisceau (sauf si nb_connecteurs est donné dans references.yaml)
   matricule: true       # l'opérateur saisit son matricule et son équipe avant de contrôler
 
@@ -44,10 +48,11 @@ etiquette:
   hauteur_mm: 75
   code: datamatrix       # datamatrix (comme l'étiquette de l'usine) | qr | code128
   impression_auto: true  # imprime toute seule à la fin de chaque faisceau OK (jamais un NOK)
-  suffixe: C             # lettre ajoutée à la fin du code imprimé
+  suffixe: ""            # lettres ajoutées à la fin du code imprimé ("" = rien)
   # texte de l'étiquette
   site: "LEONI AIN SBAA MOROCCO"
-  prefixe_ref: "CA-"     # ajouté devant la référence (rien n'est gardé à partir d'un « / »)
+  prefixe_ref: "CA"      # devant la référence sur la ligne REF (rien n est gardé après un « / »)
+  prefixe_code: "CA"     # au début du code (DataMatrix et texte dessous)
   module: "Module Slave 1 BTJ"
   bol: ""                # ex. "BOL 1" ; vide = pas imprimé
   marge_haut_mm: 4       # marge blanche en haut de l'étiquette

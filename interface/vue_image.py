@@ -7,6 +7,7 @@
 - Bandeau ambre animé pour les consignes (connecteur mal placé).
 """
 import math
+import time
 
 import cv2
 from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
@@ -46,6 +47,8 @@ class VueImage(QWidget):
         self.repere = None               # (fx, fy) aiguille entourée, en fraction de l'image
         self.repere_couleur = QColor("white")
         self.phase = 0.0
+        self.balayage = None             # début du balayage affiché pendant le contrôle
+        self.revelation = None           # (début, points) : onde sur les aiguilles après le contrôle
         self.barre = None                # barre d'outils flottante (posée en bas au centre)
 
         self._anim = QVariantAnimation(self)
@@ -71,6 +74,8 @@ class VueImage(QWidget):
     # --- image ---
     def afficher(self, image_bgr, fondu=False):
         nouvelle = QPixmap.fromImage(vers_qimage(image_bgr))
+        if not fondu:
+            self.revelation = None
         if fondu and self.pix is not None:
             self.pix_avant = self.pix
             self.fondu = 0.0
@@ -95,7 +100,10 @@ class VueImage(QWidget):
         self.message = texte
         self.update()
 
-    def definir_etiquette(self, texte, couleur="#ffffff", clignote=False):
+    def definir_etiquette(self, texte, couleur="#ffffff", clignote=False, balayage=False):
+        self.balayage = time.monotonic() if balayage else None
+        if balayage:
+            self.revelation = None
         self.etiquette = (texte, QColor(couleur), clignote)
         self.update()
 
@@ -106,7 +114,10 @@ class VueImage(QWidget):
 
     def _battement(self):
         self.phase = (self.phase + 0.08) % (2 * math.pi)
-        if self.alerte or self.repere or self.etiquette[2]:
+        if self.revelation and time.monotonic() - self.revelation[0] > 2.3:
+            self.revelation = None
+            self.update()
+        if self.alerte or self.repere or self.etiquette[2] or self.balayage or self.revelation:
             self.update()
 
     # --- zoom ---
@@ -186,6 +197,10 @@ class VueImage(QWidget):
             p.setOpacity(1.0)
             if self.repere:
                 self._dessiner_repere(p, r_img)
+            if self.balayage:
+                self._dessiner_balayage(p, r_img)
+            elif self.revelation:
+                self._dessiner_revelation(p, r_img)
         if self.message:
             self._dessiner_message(p)
         if self.etiquette[0] and self.pix is not None:
@@ -193,6 +208,40 @@ class VueImage(QWidget):
         if self.alerte and self.pix is not None:
             self._dessiner_alerte(p)
         p.end()
+
+    def _dessiner_balayage(self, p, r_img):
+        """Contrôle en cours : une simple ligne lumineuse qui descend sur l'image."""
+        r = r_img.intersected(QRectF(self.rect()))
+        t = ((time.monotonic() - self.balayage) / 0.6) % 2
+        y = r.top() + r.height() * (t if t <= 1 else 2 - t)
+        for largeur, couleur in ((11, QColor(45, 212, 191, 70)), (3, QColor(204, 251, 241))):
+            p.setPen(QPen(couleur, largeur, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(r.left() + 8, y), QPointF(r.right() - 8, y))
+
+    def reveler(self, points):
+        """Fin du contrôle : une onde sur chaque aiguille, l'une après l'autre.
+        points = [(fx, fy, ok)], en fraction de l'image."""
+        self.revelation = (time.monotonic(), list(points)) if points else None
+        self.update()
+
+    def _dessiner_revelation(self, p, r_img):
+        t0, points = self.revelation
+        dt = time.monotonic() - t0
+        rayon = max(14.0, r_img.width() * 0.022)
+        p.setBrush(Qt.NoBrush)
+        for i, (fx, fy, ok) in enumerate(points):
+            duree = 0.55 if ok else 1.5
+            a = (dt - i * 0.035) / duree
+            if not 0 <= a <= 1:
+                continue
+            if not ok:
+                a = (a * 3) % 1                  # aiguille NOK : trois ondes
+            centre = QPointF(r_img.left() + fx * r_img.width(), r_img.top() + fy * r_img.height())
+            couleur = QColor(52, 211, 153) if ok else QColor(248, 113, 113)
+            couleur.setAlpha(int(255 * (1 - a)))
+            p.setPen(QPen(couleur, 2 + 4 * (1 - a)))
+            r = rayon * (0.6 + 1.3 * (1 - (1 - a) ** 3))
+            p.drawEllipse(centre, r, r)
 
     def _dessiner_repere(self, p, r_img):
         fx, fy = self.repere

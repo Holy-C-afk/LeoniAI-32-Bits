@@ -120,6 +120,11 @@ def _recaler_bases(pins):
     return out
 
 
+def hors_limite(angle_deg, seuil_deg):
+    """NOK dès que l'angle affiché (au dixième de degré) atteint la limite : 2,2 pour 2,2 = NOK."""
+    return round(abs(angle_deg), 1) >= seuil_deg
+
+
 def mesurer_face(pins, seuil_deg, pas_mm, longueur_mm, nb_attendu=0, compenser=True):
     """Vue de face (caméra dans l'axe des aiguilles).
 
@@ -153,7 +158,7 @@ def mesurer_face(pins, seuil_deg, pas_mm, longueur_mm, nb_attendu=0, compenser=T
     for (b, p), r in zip(pins, resid):
         dep = float(np.linalg.norm(r)) / res.px_par_mm
         ang = math.degrees(math.asin(min(dep / longueur_mm, 1.0)))
-        res.aiguilles.append(Aiguille(tuple(b), tuple(p), ang, dep, ang > seuil_deg,
+        res.aiguilles.append(Aiguille(tuple(b), tuple(p), ang, dep, hors_limite(ang, seuil_deg),
                                       ecart=(float(r[0]), float(r[1]))))
     return res
 
@@ -169,7 +174,7 @@ def mesurer_profil(pins, seuil_deg, nb_attendu=0, ref_angle=None):
     ref = float(np.median(angles)) if ref_angle is None else ref_angle
     for (b, p), a in zip(pins, angles):
         e = a - ref
-        res.aiguilles.append(Aiguille(tuple(b), tuple(p), e, 0.0, abs(e) > seuil_deg))
+        res.aiguilles.append(Aiguille(tuple(b), tuple(p), e, 0.0, hors_limite(e, seuil_deg)))
     return res
 
 
@@ -182,7 +187,7 @@ def _seuils_par_aiguille(res, seuils):
     for i, a in enumerate(res.aiguilles, 1):
         s = seuils.get(i, res.seuil_deg)
         a.seuil_deg = float(s.get(a.sens, res.seuil_deg) if isinstance(s, dict) else s)
-        a.nok = abs(a.angle_deg) > a.seuil_deg
+        a.nok = hors_limite(a.angle_deg, a.seuil_deg)
     return res
 
 

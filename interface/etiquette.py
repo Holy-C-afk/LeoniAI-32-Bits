@@ -34,7 +34,7 @@ def code_image(texte, type_code="datamatrix"):
     return a
 
 
-def donnees_faisceau(fx, verdict, nom_poste="", suffixe="C"):
+def donnees_faisceau(fx, verdict, nom_poste="", suffixe="", prefixe="CA"):
     """Contenu de l'étiquette d'un faisceau (fx = dict du faisceau terminé)."""
     v = fx["verdicts"]
     nb_ok = sum(1 for x in v.values() if x)
@@ -43,8 +43,8 @@ def donnees_faisceau(fx, verdict, nom_poste="", suffixe="C"):
     if re.fullmatch(r"\d{12}", cpt):       # étiquette Leoni : on la reconstruit, même si le champ a été reformaté
         brut = fx["reference"] + "T" + cpt
     return dict(
-        # code de l'étiquette d'origine + la lettre ajoutée par ce poste (« C »)
-        code=(brut or fx["reference"] + cpt) + suffixe,
+        # « CA » + code de l'étiquette d'origine (suffixe facultatif, vide par défaut)
+        code=prefixe + re.sub(r"^CA-", "", brut or fx["reference"] + cpt, flags=re.I) + suffixe,
         reference=fx["reference"], compteur=fx.get("compteur", ""), verdict=verdict,
         matricule=fx.get("matricule", ""), equipe=fx.get("equipe", ""),
         connecteurs=f"{nb_ok}/{fx['n']} connecteurs OK", date=datetime.now().strftime("%d/%m/%Y  %H:%M"),
@@ -100,7 +100,7 @@ def dessiner(d, largeur_mm=45.0, hauteur_mm=75.0, type_code="datamatrix", cfg=No
     texte(str(cfg.get("site", "LEONI AIN SBAA MOROCCO")), 2.5, 37.3, 2.8)
     texte("REF", 2.5, 43.3, 2.8, largeur=7)
     ref = str(d["reference"]).split("/")[0]          # rien à partir de la barre « / »
-    texte(str(cfg.get("prefixe_ref", "CA-")) + ref, 10, 42.8, 3.6, gras=True)
+    texte(str(cfg.get("prefixe_ref", "CA")) + ref, 10, 42.8, 3.6, gras=True)
     texte("OP:", 2.5, 49.3, 2.8, gras=True, largeur=7)
     texte(str(d.get("matricule", "")), 10, 49.3, 2.8, gras=True, largeur=18)
     texte("EQ:", 2.5, 54, 2.8, gras=True, largeur=7)
@@ -133,6 +133,18 @@ def imprimantes():
     return QPrinterInfo.availablePrinterNames()
 
 
+def choisir_imprimante(voulue, noms):
+    """Le nom voulu s'il existe, sinon une imprimante TSC installée sous un autre nom (copie, autre
+    modèle de pilote...). Renvoie "" si aucune."""
+    if voulue in noms:
+        return voulue
+    for motif in ("ttp244", "tsc", "ttp"):
+        for n in noms:
+            if motif in re.sub(r"[^a-z0-9]", "", n.lower()):
+                return n
+    return ""
+
+
 def imprimer(img, largeur_mm=60.0, hauteur_mm=40.0, imprimante="", fichier_pdf=""):
     """Imprime l'étiquette. imprimante vide = imprimante par défaut de Windows.
     fichier_pdf : écrit un PDF au lieu d'imprimer (essai sans imprimante). Renvoie un message."""
@@ -140,9 +152,10 @@ def imprimer(img, largeur_mm=60.0, hauteur_mm=40.0, imprimante="", fichier_pdf="
     if fichier_pdf:
         pr.setOutputFormat(QPrinter.PdfFormat); pr.setOutputFileName(str(fichier_pdf))
     elif imprimante:
-        if imprimante not in imprimantes():
-            raise RuntimeError(f"Imprimante « {imprimante} » introuvable. Disponibles : "
-                               + (", ".join(imprimantes()) or "aucune"))
+        trouvee = choisir_imprimante(imprimante, imprimantes())
+        if not trouvee:
+            raise RuntimeError("imprimante TSC absente")
+        imprimante = trouvee
         pr.setPrinterName(imprimante)
     elif not QPrinterInfo.defaultPrinterName():
         raise RuntimeError("Aucune imprimante installée dans Windows.")

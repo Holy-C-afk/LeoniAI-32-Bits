@@ -19,6 +19,7 @@ LARGEUR_LIVE = 1280
 
 class Acquisition(QThread):
     image_live = pyqtSignal(object, float, bool)   # image BGR réduite, netteté, connecteur posé
+    presence = pyqtSignal(int, int)                # vérification du retrait : aiguilles vues, jeton
     resultat = pyqtSignal(dict)                    # contient le jeton de la demande
     erreur = pyqtSignal(str, int)                  # message, jeton
     vide = pyqtSignal(str, int)                    # contrôle auto sans aucune aiguille vue (pas de connecteur)
@@ -35,6 +36,7 @@ class Acquisition(QThread):
         self.periode_ms = periode_ms
         self.ratio_min, self.marge_bord = ratio_min, marge_bord
         self._demande = None
+        self._verif = None
         self._arret = False
 
     def demander_controle(self, reference, auto=False, jeton=0, matricule="", faisceau=None):
@@ -43,9 +45,13 @@ class Acquisition(QThread):
         jeton : renvoyé avec la réponse, l'écran ignore les réponses à une demande annulée."""
         self._demande = (reference, auto, jeton, matricule, faisceau)
 
+    def demander_verification(self, reference, jeton):
+        """Le connecteur est-il encore là ? Compte les aiguilles vues, sans rien enregistrer."""
+        self._verif = (reference, jeton)
+
     def arreter(self):
         self._arret = True
-        self.wait(3000)
+        self.wait(15000)              # le chargement du modèle peut être en cours
 
     def run(self):
         try:
@@ -55,6 +61,7 @@ class Acquisition(QThread):
             return
         self.camera_ok.emit(True, "")
         precedent, depuis, echecs = None, None, 0
+        chauffe = self.det_force is not None     # modèle déjà prêt (points de démo)
         try:
             while not self._arret:
                 try:
@@ -85,10 +92,23 @@ class Acquisition(QThread):
                     depuis = None
                 pose = depuis is not None and maintenant - depuis >= self.stable_s
                 self.image_live.emit(petite, net, pose)
+                if not chauffe:          # charger le modèle dès l'ouverture : le 1er contrôle n'attend plus
+                    chauffe = True
+                    try:
+                        controler(img, "defaut", self.refs, self.cfg_det)
+                    except Exception as e:
+                        print("Préparation du modèle impossible :", e)
 
                 if self._demande is not None:
                     (reference, auto, jeton, matricule, faisceau), self._demande = self._demande, None
                     self._controler(img, reference, net, auto, jeton, matricule, faisceau)
+                if self._verif is not None:
+                    (reference, jeton), self._verif = self._verif, None
+                    try:
+                        res, _ = controler(img, reference, self.refs, self.cfg_det, self.det_force)
+                        self.presence.emit(len(res.aiguilles), jeton)
+                    except Exception as e:
+                        print("Vérification du retrait impossible :", e)
                 self.msleep(self.periode_ms)
         finally:
             try:
@@ -116,10 +136,10 @@ class Acquisition(QThread):
     def _controler(self, image, reference, net, auto=False, jeton=0, matricule="", faisceau=None):
         try:
             res, params = controler(image, reference, self.refs, self.cfg_det, self.det_force)
+            if not res.aiguilles:           # pas de connecteur : jamais de verdict ni d'archive
+                self.vide.emit(reference, jeton)
+                return
             if auto:
-                if not res.aiguilles:
-                    self.vide.emit(reference, jeton)
-                    return
                 raison = self.verifier_placement(res, params, image.shape)
                 if raison:                      # rien n'est archivé : on attend un meilleur placement
                     self.mal_place.emit(raison, jeton)

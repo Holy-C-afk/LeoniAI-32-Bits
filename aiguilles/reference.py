@@ -22,9 +22,9 @@ def decouper_etiquette(texte, references_connues=()):
     2. sinon on coupe au premier séparateur (espace, ; | / ou tabulation) ;
     3. sinon toute l'étiquette est la référence, sans compteur.
     """
-    texte = (texte or "").strip()
+    texte = re.sub(r"^CA(?:-|(?=\d))", "", (texte or "").strip(), flags=re.I)  # « CA- » : préfixe, pas la référence
     # Étiquette Leoni : référence + "T" + compteur AAMMJJhhmmss, ex. 293891156RT261214123423
-    # (la lettre C finale est ajoutée par ce poste sur l'étiquette qu'il imprime)
+    # (le C final des étiquettes imprimées auparavant reste accepté)
     m = re.match(r"^([A-Za-z0-9]+?)T(\d{12})C?$", nettoyer(texte))
     if m:
         return m.group(1), m.group(2)

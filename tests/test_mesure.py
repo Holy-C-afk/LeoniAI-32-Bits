@@ -2,7 +2,7 @@
 import math, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from aiguilles.mesure import mesurer, mesurer_face
+from aiguilles.mesure import hors_limite, mesurer, mesurer_face
 
 
 def grille(nx=8, ny=2, pas_px=110.0, perspective=0.03):
@@ -71,3 +71,8 @@ if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
             f(); print("OK", n)
+
+
+def test_limite_incluse():
+    assert hors_limite(2.2, 2.2) and hors_limite(2.16, 2.2) and hors_limite(-2.3, 2.2)
+    assert not hors_limite(2.1, 2.2)

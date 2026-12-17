@@ -12,8 +12,8 @@ defaut:
   nb_aiguilles: 16
   pas_mm: 2
   longueur_mm: 6.0
-  seuil_deg: 2.5
-  seuils_aiguilles: {8: {droite: 7}, 16: {droite: 7}}   # {numéro: {sens: degrés}}, sens = côté où part la pointe sur l'image ; {} = aucun
+  seuil_deg: 2.2   # NOK à partir de cette valeur (incluse)
+  seuils_aiguilles: {7: 5.4, 8: 7.1, 16: 7.1}   # exceptions (tous les sens) : 5,3 et 7,0 degrés acceptés ; {} = aucune
 
 # Exemple : décommentez et remplacez par une vraie référence
 # "REF-16V-BLANC":

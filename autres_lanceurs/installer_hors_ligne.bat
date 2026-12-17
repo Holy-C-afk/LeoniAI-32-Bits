@@ -53,6 +53,10 @@ if errorlevel 1 (
 echo [3/3] Raccourci "Controle aiguilles" sur le bureau ...
 powershell -NoProfile -Command "$w=New-Object -ComObject WScript.Shell; $l=$w.CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Controle aiguilles.lnk'); $l.TargetPath='%CD%\POSTE_CONTROLE.bat'; $l.WorkingDirectory='%CD%'; $l.IconLocation='%CD%\interface\icone.ico,0'; $l.Save()"
 
+echo Imprimante TSC TTP-244 Pro ...
+if exist pilotes\tsc\TSC.inf call "%CD%\autres_lanceurs\installer_imprimante.bat"
+cd /d %~dp0..
+
 echo.
 echo Installation terminee.
 echo Fermez MicroCapture Plus, puis lancez le raccourci "Controle aiguilles" sur le bureau.

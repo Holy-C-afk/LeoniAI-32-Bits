@@ -23,7 +23,8 @@ def main():
     compteur = datetime.now().strftime("%y%m%d%H%M%S")
     fx = dict(reference="293891156R", compteur=compteur, n=6, verdicts={i: True for i in range(1, 7)},
               matricule="2313", equipe="B")
-    d = etiq.donnees_faisceau(fx, "OK", suffixe=str(cfg.get("suffixe", "C")))
+    d = etiq.donnees_faisceau(fx, "OK", suffixe=str(cfg.get("suffixe", "")),
+                              prefixe=str(cfg.get("prefixe_code", "CA")))
     d["demo"] = True
     img = etiq.dessiner(d, largeur, hauteur, str(cfg.get("code", "datamatrix")), cfg)
     if a.apercu:

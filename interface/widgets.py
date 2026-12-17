@@ -130,6 +130,35 @@ class CarteVerdict(QWidget):
         self.couleur = c
         self.update()
 
+    def _peindre_horizontal(self, p, r, blanc):
+        h = r.height()
+        ri = min(22.0, h * .3)
+        ci = QPointF(r.left() + 14 + ri, r.center().y())
+        p.setBrush(QColor(255, 255, 255, 40)); p.setPen(Qt.NoPen)
+        p.drawEllipse(ci, ri, ri)
+        dessiner_icone(p, ci, ri, self.genre, blanc, self.angle)
+        x = ci.x() + ri + 14
+        dispo = r.right() - 12 - x
+        px = int(min(36, h * .56)) if self.grand else int(min(21, h * .36))
+        ft = police(px, QFont.Black if self.grand else QFont.Bold)
+        lt = QFontMetrics(ft).horizontalAdvance(self.titre)
+        maxi = dispo * (.62 if self.detail else 1.0)
+        if lt > maxi:
+            ft.setPixelSize(max(12, int(px * maxi / lt)))
+            lt = QFontMetrics(ft).horizontalAdvance(self.titre)
+        p.setPen(blanc); p.setFont(ft)
+        p.drawText(QRectF(x, r.top(), lt + 6, h), int(Qt.AlignLeft | Qt.AlignVCenter), self.titre)
+        if not self.detail:
+            return
+        rd = QRectF(x + lt + 14, r.top() + 1, r.right() - 8 - (x + lt + 14), h - 2)
+        options = int(Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap)
+        for taille in (15, 14, 13, 12, 11, 10, 9):
+            fd = police(taille, QFont.DemiBold)
+            if QFontMetrics(fd).boundingRect(rd.toRect(), options, self.detail).height() <= rd.height():
+                break
+        p.setFont(fd)
+        p.drawText(rd, options, self.detail)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -148,6 +177,9 @@ class CarteVerdict(QWidget):
 
         blanc = QColor("white")
         h = r.height()
+        if r.width() > h * 2.6:            # bandeau dans l'en-tête : icône, titre et détail côte à côte
+            self._peindre_horizontal(p, r, blanc)
+            return
         # icône dans un cercle translucide
         ri = min(24.0, h * .11)
         ci = QPointF(r.center().x(), r.top() + 16 + ri)
@@ -436,7 +468,7 @@ class Interrupteur(QCheckBox):
 
     def __init__(self, texte, parent=None):
         super().__init__(texte, parent)
-        self.pos_bouton = 1.0
+        self.pos_bouton = 0.0                 # case décochée au départ
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)

@@ -18,6 +18,7 @@ import argparse
 import os
 import shutil
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -28,6 +29,8 @@ from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLa
                              QMainWindow, QMessageBox, QPushButton, QScrollArea, QShortcut, QSizePolicy,
                              QToolButton, QVBoxLayout, QWidget)
 
+from aiguilles import cycle, superviseurs
+from aiguilles.cycle import EQUIPES
 from aiguilles.config import References, charger_yaml, chemin
 from aiguilles.detecteur import DetecteurPoints
 from aiguilles.reference import decouper_etiquette, nettoyer
@@ -158,7 +161,7 @@ class BoiteChamp(QFrame):
     def __init__(self, libelle, nom, texte_vide):
         super().__init__(objectName="boite_champ")
         v = QVBoxLayout(self)
-        v.setContentsMargins(14, 7, 14, 7)
+        v.setContentsMargins(10, 2, 10, 2)
         v.setSpacing(0)
         v.addWidget(etiquette(libelle, "etiquette_champ"))
         self.champ = QLineEdit(objectName=nom)
@@ -180,10 +183,29 @@ class BoiteChamp(QFrame):
 class Fenetre(QMainWindow):
     def __init__(self, args):
         super().__init__()
+        self._rafale = ""
+        self._fil_excel, self._excel_a_faire = None, False
+        self.saisie, self.attente_saisie = "", None
+        self.operateur_fixe = bool(getattr(args, "matricule", None))   # essais : déjà rempli
+        self._minuterie_scan = QTimer(self, singleShot=True)
+        self._minuterie_scan.timeout.connect(self._fin_de_rafale)
+        QApplication.instance().installEventFilter(self)
         self.args = args
         self.cfg = charger_yaml("station.yaml")
         cfg_ui = self.cfg.get("interface") or {}          # section facultative de station.yaml
         self.seuil_changement = float(cfg_ui.get("seuil_changement", 4.0))   # image changée = autre connecteur
+        self.duree_scan_s = float(cfg_ui.get("duree_scan_s", 0.35))          # animation courte : ne retarde pas le verdict
+        self.pose_vu = False             # manuel : le connecteur à contrôler est posé
+        self.attente_sup = False         # touche 4 : on attend le QR d'un superviseur
+        self._dernier_verdict = None
+        self.fichier_superviseurs = chemin(cfg_ui.get("fichier_superviseurs", "config/superviseurs.yaml"))
+        self.delai_superviseur_s = float(cfg_ui.get("delai_superviseur_s", 60))
+        self._minuterie_sup = QTimer(self, singleShot=True)
+        self._minuterie_sup.timeout.connect(lambda: self._annuler_autorisation("Autorisation expirée"))
+        self.a_valider = False           # faisceau terminé, en attente de la touche 7
+        self.dernier_ctrl = None         # dernier connecteur contrôlé (pour le signaler)
+        self._t_verif, self.presence = 0.0, cycle.Presence()
+        self.part_changee = float(cfg_ui.get("part_changee", 0.03))         # part de l'image qui change = retiré
         self.seuil_nette = float(cfg_ui.get("seuil_nette", 15.0))            # en dessous : « image floue »
         self.nom_poste = self.cfg.get("nom_poste", "")
         self.refs = References()
@@ -194,7 +216,6 @@ class Fenetre(QMainWindow):
                                self.nom_poste, stock.get("garder_image_brute", True))
         self.journal = Journal(chemin(stock["dossier"]))
         self.dossier_resultats = chemin(stock["dossier"])
-        self.signale = False             # le dernier contrôle a déjà été signalé
 
         # état
         self.etat = "attente"          # attente | pret | controle | resultat
@@ -222,11 +243,16 @@ class Fenetre(QMainWindow):
         self.et_largeur = float(cfg_et.get("largeur_mm", 60))
         self.et_hauteur = float(cfg_et.get("hauteur_mm", 40))
         self.et_code = str(cfg_et.get("code", "qr"))
-        self.et_suffixe = str(cfg_et.get("suffixe", "C"))              # ajouté à la fin du code imprimé
+        self.et_suffixe = str(cfg_et.get("suffixe", ""))               # ajouté à la fin du code imprimé
+        self.et_prefixe = str(cfg_et.get("prefixe_code", "CA"))       # ajouté au début du code imprimé
         self.et_auto = bool(cfg_et.get("impression_auto", False))     # imprimer toute seule en fin de faisceau
+        self.test_lecteur = bool(getattr(args, "test_lecteur", False))  # aucune impression, faisceau forcé NOK
+        if self.test_lecteur:
+            self.et_auto = False
         self.dernier_faisceau = None   # faisceau terminé (verdict connu), imprimable
         self.fx = None                 # faisceau en cours : référence, compteur, n, courant, verdicts
         self.avec_matricule = bool(cfg_ui.get("matricule", False))   # pas de matricule au poste
+        self.matricule_chiffres = max(1, int(cfg_ui.get("matricule_chiffres", 4)))
         self.ref_auto = "" if args.simulation else str(cfg_ui.get("reference_auto") or "").strip()
 
         self.setWindowTitle("Contrôle aiguilles - " + self.nom_poste)
@@ -260,6 +286,7 @@ class Fenetre(QMainWindow):
         self.acq.resultat.connect(self._sur_resultat)
         self.acq.erreur.connect(self._sur_erreur)
         self.acq.vide.connect(self._sur_vide)
+        self.acq.presence.connect(self._sur_presence)
         self.acq.mal_place.connect(self._sur_mal_place)
         self.acq.camera_ok.connect(self._sur_camera)
         self.acq.start()
@@ -285,8 +312,10 @@ class Fenetre(QMainWindow):
         racine = QVBoxLayout(central)
         racine.setContentsMargins(0, 0, 0, 0)
         racine.setSpacing(0)
-        racine.addWidget(self._entete())
-        racine.addWidget(self._barre_etat())
+        barre = self._barre_etat()               # ses messages vont dans l'en-tête
+        entete = self._entete()
+        entete.layout().insertWidget(entete.layout().indexOf(self.boite_ref), barre, 1)
+        racine.addWidget(entete)
 
         corps = QHBoxLayout()
         corps.setContentsMargins(18, 16, 18, 16)
@@ -299,11 +328,11 @@ class Fenetre(QMainWindow):
     def _entete(self):
         entete = QFrame(objectName="entete")
         h = QHBoxLayout(entete)
-        h.setContentsMargins(18, 10, 18, 10)
-        h.setSpacing(14)
+        h.setContentsMargins(12, 4, 12, 4)
+        h.setSpacing(10)
 
         logo = QLabel()
-        pm = icone_poste(126); pm.setDevicePixelRatio(3.0)   # net sur les écrans à 125-150 %
+        pm = icone_poste(90); pm.setDevicePixelRatio(3.0)   # net sur les écrans à 125-150 %
         logo.setPixmap(pm)
         h.addWidget(logo)
         self.bloc_titre = QWidget()
@@ -315,31 +344,33 @@ class Fenetre(QMainWindow):
         h.addWidget(self.bloc_titre)
         h.addSpacing(10)
 
-        boite_ref = BoiteChamp("ÉTIQUETTE DU FAISCEAU", "champ_ref", "Scannez l'étiquette…")
+        boite_ref = BoiteChamp("FAISCEAU", "champ_ref", "")
         self.ed_ref = boite_ref.champ
         self.ed_ref.returnPressed.connect(self._sur_scan)
         boite_ref.setMinimumWidth(300)
         self.boite_ref = boite_ref
         boite_ref.setMaximumWidth(620)
         boite_ref.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        h.addWidget(boite_ref, 3)
+        h.addWidget(boite_ref, 2)
 
-        boite_mat = BoiteChamp("MATRICULE", "champ_mat", "n°")
+        boite_mat = BoiteChamp("MATRICULE", "champ_mat", "")
         self.ed_mat = boite_mat.champ
-        self.ed_mat.returnPressed.connect(lambda: self.ed_eq.setFocus())
-        boite_mat.setFixedWidth(150)
+        boite_mat.setFixedWidth(120)
         self.boite_mat = boite_mat
         h.addWidget(boite_mat)
         boite_mat.setVisible(self.avec_matricule)
-        boite_eq = BoiteChamp("ÉQUIPE", "champ_mat", "A, B…")
+        boite_eq = BoiteChamp("ÉQUIPE", "champ_mat", "")
         self.ed_eq = boite_eq.champ
         self.ed_eq.setMaxLength(3)
-        self.ed_eq.textEdited.connect(lambda t: self.ed_eq.setText(t.upper()))
-        self.ed_eq.returnPressed.connect(lambda: self.ed_ref.setFocus())
-        boite_eq.setFixedWidth(110)
+        boite_eq.setFixedWidth(76)
         h.addWidget(boite_eq)
+        self.boite_eq = boite_eq
         boite_eq.setVisible(self.avec_matricule)
-        h.addStretch(1)
+        for champ in (self.ed_ref, self.ed_mat, self.ed_eq):     # remplis par la douchette et le pavé
+            champ.setReadOnly(True); champ.setFocusPolicy(Qt.NoFocus)
+        self.carte_verdict = CarteVerdict()
+        boite_mat.setEnabled(False); boite_eq.setEnabled(False)     # rien avant le scan
+        h.insertWidget(2, self.carte_verdict)
 
         heure = QVBoxLayout(); heure.setSpacing(0)
         self.lbl_heure = QLabel("", objectName="horloge", alignment=Qt.AlignRight)
@@ -347,7 +378,7 @@ class Fenetre(QMainWindow):
         heure.addWidget(self.lbl_heure); heure.addWidget(self.lbl_date)
         h.addLayout(heure)
         self.b_theme = QPushButton(objectName="theme")
-        self.b_theme.setFixedSize(38, 38)
+        self.b_theme.setFixedSize(30, 30)
         self.b_theme.setCursor(Qt.PointingHandCursor); self.b_theme.setFocusPolicy(Qt.NoFocus)
         self.b_theme.clicked.connect(self._changer_theme)
         self._icone_theme()
@@ -355,9 +386,9 @@ class Fenetre(QMainWindow):
         return entete
 
     def _barre_etat(self):
-        barre = QFrame(objectName="barre_etat")
+        barre = QWidget()
         h = QHBoxLayout(barre)
-        h.setContentsMargins(18, 8, 18, 8)
+        h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         self.pastille = Pastille()
         h.addWidget(self.pastille)
@@ -418,8 +449,8 @@ class Fenetre(QMainWindow):
         cv_.setSpacing(4)
         self.etapes = Etapes()
         cv_.addWidget(self.etapes)
-        self.chk_auto = Interrupteur("Photo automatique")
-        self.chk_auto.setChecked(True); self.chk_auto.setFocusPolicy(Qt.NoFocus)
+        self.chk_auto = Interrupteur("Photo automatique  (0)")
+        self.chk_auto.setChecked(bool((self.cfg.get("interface") or {}).get("photo_auto", True))); self.chk_auto.setFocusPolicy(Qt.NoFocus)
         self.chk_auto.toggled.connect(lambda _: self._etat_pret() if self.etat == "pret" else None)
         cv_.addWidget(self.chk_auto)
         v.addWidget(c)
@@ -433,11 +464,7 @@ class Fenetre(QMainWindow):
         v.addWidget(c)
 
         # Compteurs du jour
-        self.b_excel = QPushButton("Excel ↗", objectName="lien")
-        self.b_excel.setCursor(Qt.PointingHandCursor); self.b_excel.setFocusPolicy(Qt.NoFocus)
-        self.b_excel.setToolTip("Exporter les contrôles du jour dans Excel")
-        self.b_excel.clicked.connect(self._excel)
-        c, cv_ = carte("AUJOURD'HUI", self.b_excel)
+        c, cv_ = carte("AUJOURD'HUI")          # l'Excel du jour se crée tout seul
         self.compteurs = Compteurs()
         cv_.addWidget(self.compteurs)
         v.addWidget(c)
@@ -447,6 +474,7 @@ class Fenetre(QMainWindow):
         self.b_infos.setCursor(Qt.PointingHandCursor); self.b_infos.setFocusPolicy(Qt.NoFocus)
         self.b_infos.clicked.connect(self._basculer_infos)
         v.addWidget(self.b_infos, 0, Qt.AlignLeft)
+        self.b_infos.hide()                      # aucune saisie facultative au poste
         self.carte_infos, cv_ = carte()
         gi = QGridLayout(); gi.setHorizontalSpacing(10); gi.setVerticalSpacing(8)
         self.ed_serie = QLineEdit(objectName="champ_petit")
@@ -463,9 +491,7 @@ class Fenetre(QMainWindow):
         v.addWidget(self.carte_infos)
 
         v.addStretch(1)
-        aide = souple(QLabel("Scannez l'étiquette du faisceau, puis posez ses connecteurs un par un : "
-                             "chaque connecteur a son verdict, puis le faisceau a le sien.  Image : molette = zoom, glisser = déplacer, "
-                             "double-clic = vue entière.", objectName="aide"))
+        aide = souple(QLabel("1 ◀    3 ▶    2 vue entière    0 auto", objectName="aide"))
         aide.setWordWrap(True)
         v.addWidget(aide)
 
@@ -481,17 +507,15 @@ class Fenetre(QMainWindow):
         col = QVBoxLayout(colonne)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(12)
-        self.carte_verdict = CarteVerdict()
-        col.addWidget(self.carte_verdict)
         col.addWidget(zone, 1)
 
         # Commandes (secours : tout est automatique en temps normal) : toujours visibles
         g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(8)
-        self.b_controler = bouton("Contrôler", "F5", "Forcer la photo et le contrôle maintenant", "principal")
-        self.b_signaler = bouton("⚑ Signaler erreur", "F8",
+        self.b_controler = bouton("Contrôler", "7", "Forcer la photo et le contrôle maintenant", "principal")
+        self.b_signaler = bouton("⚑ Signaler erreur", "4",
                                  "Le verdict est faux : la photo est mise de côté dans resultats\\a_verifier "
                                  "pour améliorer le modèle")
-        self.b_autre = bouton("Autre prise", "F2", "Même connecteur reposé : nouvelle photo")
+        self.b_autre = bouton("Autre prise", "8", "Même connecteur reposé : nouvelle photo")
         self.b_nouveau = bouton("Nouveau", "Échap", "Tout effacer et attendre une nouvelle référence")
         self.b_controler.clicked.connect(self._controler_maintenant)
         self.b_signaler.clicked.connect(self._signaler)
@@ -499,7 +523,7 @@ class Fenetre(QMainWindow):
         self.b_nouveau.clicked.connect(self._nouveau)
         g.addWidget(self.b_controler, 0, 0); g.addWidget(self.b_signaler, 0, 1)
         g.addWidget(self.b_autre, 1, 0); g.addWidget(self.b_nouveau, 1, 1)
-        self.b_imprimer = bouton("Imprimer l'étiquette", "F9", "Imprimer l'étiquette du faisceau terminé "
+        self.b_imprimer = bouton("Imprimer l'étiquette", "9", "Imprimer l'étiquette du faisceau terminé "
                                  "(référence, compteur, code-barres, verdict)")
         self.b_imprimer.clicked.connect(self._imprimer)
         g.addWidget(self.b_imprimer, 2, 0, 1, 2)
@@ -530,19 +554,20 @@ class Fenetre(QMainWindow):
             for wdg in self.findChildren(QWidget):
                 wdg.update()
         self.colonne.setFixedWidth(int(min(560, max(300, w * 0.28))))
-        self.carte_verdict.setFixedHeight(int(min(400, max(150, h * 0.27))))
+        self.carte_verdict.setFixedSize(int(min(320, max(230, w * 0.18))), int(min(46, max(40, h * 0.042))))
         larg_col = int(min(560, max(300, w * 0.28)))
         for b in self.boutons_cmd:
             b.setMinimumHeight(40 if compact else int(min(72, max(48, h * 0.055))))
             if b.touche is not None:               # la touche du clavier seulement s'il y a la place
-                b.touche.setVisible(larg_col >= 400)
+                b.touche.setVisible(True)
         marge = 10 if compact else 18
         self.corps.setContentsMargins(marge, marge - 2, marge, marge - 2)
         self.corps.setSpacing(marge)
-        self.bloc_titre.setVisible(w >= 1180)
+        self.bloc_titre.setVisible(w >= 1750)
         self.lbl_date.setVisible(not compact)
-        self.boite_mat.setFixedWidth(120 if w < 1180 else 150)
+        self.boite_mat.setFixedWidth(100 if w < 1180 else 120)
         self.boite_ref.setMinimumWidth(220 if w < 1180 else 300)
+        self.boite_ref.setMaximumWidth(int(max(300, w * 0.19)))
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -566,7 +591,6 @@ class Fenetre(QMainWindow):
         self._verdict(cv.titre, cv.detail, cv.genre, cv.grand)
         for w in self.findChildren(QWidget):
             w.update()
-        self.ed_ref.setFocus()
 
     def _basculer_infos(self):
         visible = not self.carte_infos.isVisible()
@@ -574,8 +598,6 @@ class Fenetre(QMainWindow):
         self.b_infos.setText(("−" if visible else "＋") + "  Série / lot, remarque (facultatif)")
         if visible:
             self.ed_serie.setFocus()
-        else:
-            self.ed_ref.setFocus()
 
     def _raccourcis(self):
         QShortcut(Qt.Key_F5, self, activated=self._controler_maintenant)
@@ -601,8 +623,10 @@ class Fenetre(QMainWindow):
         self.bandeau.setToolTip(texte)
         self.bandeau.setStyleSheet(f"color:{coul};")
         self.pastille.definir(coul, pulse=genre in ("pret", "alerte", "erreur"))
+        self.pastille.setVisible(bool(texte))
 
     def _verdict(self, titre, detail, genre, grand=False):
+        self._dernier_verdict = (titre, detail, genre, grand)
         self.carte_verdict.definir(genre, titre, detail, ETATS[genre][0], grand)
 
     def _compteurs(self):
@@ -613,11 +637,20 @@ class Fenetre(QMainWindow):
     def _boutons(self):
         a_resultat = self.resultat is not None
         self.b_autre.setEnabled(bool(self.reference) and self.etat in ("resultat", "pret"))
-        self.b_controler.setEnabled(bool(self.reference) and self.etat != "controle")
-        self.b_signaler.setEnabled(a_resultat and self.etat == "resultat" and not self.signale)
-        self.b_imprimer.setEnabled(bool(self.dernier_faisceau))
+        self.b_controler.setEnabled(bool(self.reference) and self.etat != "controle"
+                                    and not self._attente_operateur())
+        self.b_signaler.setEnabled(bool(self.dernier_ctrl) and self.etat in ("resultat", "pret"))
+        self.b_signaler.libelle.setText("⚑ Annuler" if self.dernier_ctrl and self.dernier_ctrl.get("corrige")
+                                        else "⚑ Signaler erreur")
+        reimprimer = bool(self.dernier_faisceau) and not self.a_valider
+        self.b_imprimer.setEnabled(reimprimer)
+        self.b_imprimer.libelle.setText("Réimprimer l'étiquette" if reimprimer and self.et_auto
+                                        else "Imprimer l'étiquette")
         self.b_prec.setEnabled(a_resultat and self.etat == "resultat")
         self.b_suiv.setEnabled(a_resultat and self.etat == "resultat")
+        if self.attente_sup:
+            for b in (self.b_controler, self.b_autre, self.b_imprimer):
+                b.setEnabled(False)
 
     def _texte_aiguille(self, texte="", couleur=""):
         self.lbl_aiguille.setText(texte)
@@ -636,20 +669,23 @@ class Fenetre(QMainWindow):
     def _etat_attente(self):
         self._fermer_faisceau()
         self.etat = "attente"
+        self.saisie = ""
+        self.a_valider = False
+        self.dernier_ctrl = None
+        self._surligner()
+        self.ed_ref.clear()
         self.reference = ""
         self.resultat = None
         self.mal_place = ""
         self.vue.afficher_alerte()
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         self._etapes(1)
-        self._bandeau("En attente  ·  scannez l'étiquette du faisceau", "attente")
-        self._verdict("Scannez l'étiquette", "Étiquette du faisceau : référence et compteur", "attente")
+        self._bandeau("", "attente")
+        self._verdict("Scan", "", "attente")
         self._maj_faisceau()
         self._texte_aiguille()
         self._vider_aiguilles()
         self._boutons()
-        self.ed_ref.setFocus()
-        self.ed_ref.selectAll()
         if self.ref_auto:
             self._passer_ref_auto()
 
@@ -676,17 +712,12 @@ class Fenetre(QMainWindow):
         self._vider_aiguilles(f"{nb} aiguilles attendues")
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         num = f" {self.fx['courant']}/{self.fx['n']}" if self.fx else ""
-        msg = f"Posez le connecteur{num}" + ("" if self.chk_auto.isChecked() else " puis F5")
-        detail = f"{nb} aiguilles"
         self.vue.afficher_alerte("PLACEZ LE CONNECTEUR CORRECTEMENT" if mal_place else "")
+        self._bandeau("", "pret")
         if mal_place:
-            self._bandeau(f"Connecteur mal placé  ·  {self.reference}  ·  la photo sera prise dès qu'il sera bien placé",
-                          "alerte")
-            self._verdict("Placez le connecteur correctement", mal_place, "alerte")
+            self._verdict("Mal placé", "", "alerte")
         else:
-            # référence absente de references.yaml : on contrôle avec les réglages par défaut, sans le dire à l'écran
-            self._bandeau(f"{self._nom_faisceau()}  ·  connecteur{num}", "pret")
-            self._verdict(msg, detail, "pret")
+            self._verdict(f"Connecteur{num}", "" if self.chk_auto.isChecked() else "7" if self.pose_vu else "Posez", "pret")
         if self.camera_dispo is False:
             self._verdict("Caméra absente", AIDE_CAMERA, "erreur")
         if not mal_place:
@@ -697,15 +728,16 @@ class Fenetre(QMainWindow):
     # ------------------------------------------------------------------ faisceau
     def _nouveau_faisceau(self, reference, compteur, etiquette=""):
         self._fermer_faisceau()
+        self.pose_vu = False
+        self.presence.oublier()
         self.dernier_faisceau = None      # l'étiquette précédente n'est plus imprimable
         n = self.refs.params(reference).get("nb_connecteurs", self.nb_connecteurs)
         nom = propre(reference) + "_" + (propre(compteur) or datetime.now().strftime("%Y%m%d_%H%M%S"))
-        self.fx = dict(reference=reference, compteur=compteur, etiquette=etiquette, n=max(1, int(n)), courant=1,
-                       verdicts={}, id_ligne=None, dossier=nom)
+        self.fx = cycle.nouveau_faisceau(reference, compteur, etiquette, n, nom)
         self._maj_faisceau()
 
     def _faisceau_fini(self):
-        return bool(self.fx) and len(self.fx["verdicts"]) >= self.fx["n"]
+        return cycle.termine(self.fx)
 
     def _nom_faisceau(self):
         if not self.fx:
@@ -718,6 +750,8 @@ class Fenetre(QMainWindow):
         self.prise = 1
         self.id_ligne = None
         self.ed_serie.clear(); self.ed_rem.clear()
+        self.pose_vu = False
+        self.presence.oublier()
         self._etat_pret()
 
     def _fermer_faisceau(self):
@@ -736,48 +770,60 @@ class Fenetre(QMainWindow):
             poste=self.nom_poste, reference=fx["reference"], compteur=fx["compteur"],
             etiquette=fx["etiquette"], nb_connecteurs=fx["n"],
             nb_ok=sum(1 for x in v.values() if x), nb_nok=sum(1 for x in v.values() if not x), verdict=verdict,
-            connecteurs_nok=", ".join(f"n°{k}" for k in sorted(v) if not v[k])), fx["id_ligne"])
+            connecteurs_nok=", ".join(f"n°{k}" for k in sorted(v) if not v[k]),
+            corriges=", ".join(f"n°{k} (caméra {'OK' if c else 'NOK'}, autorisé par {fx.get('autorise', {}).get(k, '?')})"
+                               for k, c in sorted(fx["corriges"].items()))),
+            fx["id_ligne"])
         try:
             self.archive.resume_faisceau(fx["dossier"], [
                 f"Faisceau : {verdict}", f"Référence : {fx['reference']}", f"Compteur : {fx['compteur']}",
                 f"Étiquette lue : {fx['etiquette']}", f"Date : {datetime.now():%d/%m/%Y %H:%M:%S}",
                 f"Poste : {self.nom_poste}", f"Matricule : {self.ed_mat.text().strip()}",
                 f"Équipe : {self.ed_eq.text().strip()}"]
-                + [f"Connecteur {k} : {'OK' if v[k] else 'NOK'}" for k in sorted(v)])
+                + [f"Connecteur {k} : {'OK' if v[k] else 'NOK'}"
+                   + (f" (corrigé par opérateur, caméra {'OK' if fx['corriges'][k] else 'NOK'})"
+                      if k in fx["corriges"] else "") for k in sorted(v)])
         except OSError as e:
             print("Résumé du faisceau non écrit :", e)
+        QTimer.singleShot(0, self._excel)       # après l'écriture du dernier contrôle au journal
 
     def _imprimer(self, *_):
         """Imprime l'étiquette du dernier faisceau terminé (référence, compteur, code-barres, verdict)."""
+        if self.attente_sup:
+            return
+        if self.test_lecteur:
+            self._bandeau("Test lecteur : impression coupée", "alerte")
+            return
+        if self.a_valider:
+            self._bandeau("7 = valider", "alerte")
+            return
         fx = self.dernier_faisceau
         if fx and not fx["compteur"]:
-            self._bandeau("Pas d'étiquette : ce faisceau a été contrôlé sans scanner son étiquette", "alerte")
+            self._bandeau("Pas d'étiquette", "alerte")
             return
         if not fx:
-            self._bandeau("Pas d'étiquette : seul un faisceau terminé et OK s'imprime", "alerte")
+            self._bandeau("Pas d'étiquette : faisceau non OK", "alerte")
             return
         try:
-            d = etiq.donnees_faisceau(fx, fx["verdict"], self.nom_poste, self.et_suffixe)
+            d = etiq.donnees_faisceau(fx, fx["verdict"], self.nom_poste, self.et_suffixe, self.et_prefixe)
             img = etiq.dessiner(d, self.et_largeur, self.et_hauteur, self.et_code, self.cfg.get("etiquette"))
             cible = etiq.imprimer(img, self.et_largeur, self.et_hauteur, self.et_imprimante)
         except Exception as e:
             self._bandeau(f"Impression impossible : {e}", "erreur")
             return
-        self._bandeau(f"Étiquette imprimée sur {cible}  ·  {fx['reference']}  n°{fx['compteur']}  ·  "
-                      f"faisceau {fx['verdict']}", "ok" if fx["verdict"] == "OK" else "nok")
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()
+        self._bandeau("Étiquette imprimée  ·  9 = réimprimer", "ok" if fx["verdict"] == "OK" else "nok")
 
     def _maj_faisceau(self):
         fx = self.fx
         if not fx:
             self.vue_fx.definir(0, 0, {})
             self.lbl_info_fx.setText("")
-            self.lbl_fx.setText("Le faisceau commence au scan de son étiquette")
+            self.lbl_fx.setText("")
             return
         self.vue_fx.definir(fx["n"], 0 if self._faisceau_fini() and self.etat == "resultat" else fx["courant"],
                             fx["verdicts"])
         self.lbl_info_fx.setText(f"{len(fx['verdicts'])}/{fx['n']}")
-        nok = [k for k in sorted(fx["verdicts"]) if not fx["verdicts"][k]]
+        nok = cycle.connecteurs_nok(fx)
         if self._faisceau_fini():
             etat = "FAISCEAU NOK" if nok else "FAISCEAU OK"
         else:
@@ -786,25 +832,136 @@ class Fenetre(QMainWindow):
                             + (f"  ·  NOK : {', '.join(f'n°{k}' for k in nok)}" if nok else ""))
 
     # ------------------------------------------------------------------ actions
+    def eventFilter(self, obj, e):
+        """Clavier du poste : la douchette et un pavé numérique (chiffres + Échap).
+        Toutes les touches sont lues ici. Une rafale de 8 caractères ou plus est l'étiquette
+        du faisceau ; sinon chaque chiffre est une saisie (matricule, équipe) ou une commande."""
+        if e.type() != e.KeyPress or obj is not (QApplication.focusWidget() or self) or obj.window() is not self:
+            return False
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab):
+            self._fin_de_rafale()
+            return True
+        c = e.text()
+        if not c or not c.isprintable():
+            return False                        # Échap, F1-F12... : raccourcis
+        if not e.isAutoRepeat():                # une touche maintenue ne compte qu'une fois
+            self._rafale += c
+            self._minuterie_scan.start(120)     # la douchette envoie ses caractères bien plus vite
+        return True
+
+    def _fin_de_rafale(self):
+        self._minuterie_scan.stop()
+        texte, self._rafale = self._rafale, ""
+        if len(texte) >= 8 and (self.attente_sup or superviseurs.est_code(texte)):
+            self._scan_superviseur(texte)       # un QR superviseur n'est jamais pris pour une étiquette
+            return
+        if len(texte) >= 8:
+            self.ed_ref.setText(texte.strip())
+            self._sur_scan()
+            return
+        for c in texte:
+            self._touche(c)
+
+    def _touche(self, c):
+        """Un chiffre du pavé numérique."""
+        if c not in "0123456789":
+            return
+        if self.attente_sup:                    # seule la touche 4 (annuler) reste active
+            if c == "4":
+                self._signaler()
+            return
+        if self.saisie == "matricule":
+            self.ed_mat.setText(self.ed_mat.text() + c)
+            if len(self.ed_mat.text()) >= self.matricule_chiffres:
+                self.saisie = "equipe"
+            self._afficher_saisie()
+        elif self.saisie == "equipe":
+            if c in EQUIPES:
+                self.ed_eq.setText(EQUIPES[c])
+                self.saisie = ""
+                self._demarrer_faisceau(*self.attente_saisie)
+        else:
+            action = {"7": self.b_controler, "8": self.b_autre, "9": self.b_imprimer, "4": self.b_signaler}.get(c)
+            if action is not None:
+                if action.isEnabled():
+                    action.click()
+                elif c == "9":
+                    self._imprimer()            # affiche pourquoi l'étiquette ne s'imprime pas
+            elif c == "1":
+                self._aiguille(-1)
+            elif c == "3":
+                self._aiguille(+1)
+            elif c == "2":
+                self._vue_entiere()
+            elif c == "0":
+                self.chk_auto.setChecked(not self.chk_auto.isChecked())
+
+    # ------------------------------------------------------------------ saisie de l'opérateur
+    def _demander_operateur(self, ref, compteur, brut):
+        """Après le scan : matricule puis équipe, avant de commencer le faisceau."""
+        if self.etat == "controle":
+            self._annuler()
+        self._fermer_faisceau()                 # avant d'effacer : garde l'ancien opérateur
+        self.attente_saisie = (ref, compteur, brut)
+        self.saisie = "matricule"
+        self.etat = "saisie"
+        self.reference = ""
+        self.resultat = None
+        self.dernier_faisceau = None
+        self.ed_mat.clear(); self.ed_eq.clear()
+        self.ed_ref.setText(f"{ref}  {compteur}".strip())
+        self.vue.afficher_alerte()
+        self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
+        self._texte_aiguille()
+        self._vider_aiguilles()
+        self._maj_faisceau()
+        self._boutons()
+        self._afficher_saisie()
+
+    def _surligner(self, champ=None):
+        """Matricule et équipe sont inactifs, sauf celui dont c'est le tour (encadré)."""
+        for boite in (self.boite_mat, self.boite_eq):
+            actif = champ is not None and champ.parentWidget() is boite
+            boite.setEnabled(actif)
+            boite.setProperty("actif", "true" if actif else "false")
+            boite.style().unpolish(boite); boite.style().polish(boite)
+
+    def _afficher_saisie(self):
+        self._surligner(self.ed_mat if self.saisie == "matricule" else self.ed_eq)
+        titre = "Matricule" if self.saisie == "matricule" else "Équipe"
+        self._verdict(titre, "", "alerte")
+        self._bandeau("", "alerte")
+
     def _matricule_ok(self, prendre_focus=True):
         """Matricule et équipe saisis ? (gardés d'un faisceau à l'autre)"""
         if not self.avec_matricule:
             return True
-        for champ, titre, texte in ((self.ed_mat, "Matricule ?", "Saisissez votre matricule en haut de l'écran"),
-                                    (self.ed_eq, "Équipe ?", "Saisissez votre équipe en haut de l'écran")):
+        for champ, titre, texte in ((self.ed_mat, "Matricule", ""),
+                                    (self.ed_eq, "Équipe", "")):
             if not champ.text().strip():
                 self._verdict(titre, texte, "alerte")
-                if prendre_focus:       # jamais en automatique : ne pas couper la saisie en cours
-                    champ.setFocus()
                 return False
         return True
 
     def _sur_scan(self):
         brut = self.ed_ref.text().strip()
         ref, compteur = decouper_etiquette(brut, [k for k in self.refs.data if k != "defaut"])
-        if not ref or not self._matricule_ok():     # le texte scanné reste tel quel en attendant
+        if not ref:
+            return
+        if self.a_valider:              # d'abord valider le faisceau terminé
+            self._bandeau("7 = valider", "alerte")
+            return
+        self._log(f"scan {brut}")
+        if self.avec_matricule and not self.operateur_fixe:
+            self._demander_operateur(ref, compteur, brut)
+        else:
+            self._demarrer_faisceau(ref, compteur, brut)
+
+    def _demarrer_faisceau(self, ref, compteur, brut):
+        if not self._matricule_ok():
             return
         self.ed_ref.setText(f"{ref}  {compteur}".strip())
+        self._surligner()
         if self.etat == "controle":     # nouvelle référence : la demande en cours est abandonnée
             self._annuler()
         self.reference = ref
@@ -813,28 +970,40 @@ class Fenetre(QMainWindow):
         self.prise = 1
         self.id_ligne = None
         self.ed_serie.clear(); self.ed_rem.clear()
-        self._etat_pret()
-        if not self.chk_auto.isChecked():
-            self._lancer(auto=False)
-        self.ed_ref.selectAll()
+        self._etat_pret()                  # mode manuel : la photo est prise avec la touche 7
 
     def _autre_prise(self):
-        if not self.reference or self.etat == "controle":
+        if not self.reference or self.etat == "controle" or self.attente_sup:
             return
+        fx = self.fx
+        if fx and self.etat == "pret" and fx["courant"] not in fx["verdicts"] and fx["courant"] > 1:
+            fx["courant"] -= 1          # suivant pas encore contrôlé : on reprend le précédent
+        if self.a_valider:
+            self.dernier_faisceau = None
+        self._log("autre prise")
         self.prise += 1
         self.id_ligne = None
         self._etat_pret()
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()
+
+    def _attente_operateur(self):
+        if self.chk_auto.isChecked() or not self.camera_dispo:
+            return ""
+        return cycle.attente_operateur(self.etat, self.fx, self.pose_vu)
 
     def _controler_maintenant(self):
-        if self.etat == "attente":
-            if self.ed_ref.text().strip():
-                self._sur_scan()
+        if self.attente_sup or self.etat in ("attente", "saisie"):     # rien sans étiquette ni opérateur
+            return
+        if self.a_valider and self.etat == "resultat":
+            self._valider_faisceau()
+            return
+        attente = self._attente_operateur()
+        if attente:                                  # manuel : retirer, puis poser ; 7 ne fait rien avancer
+            self._bandeau(attente, "alerte")
             return
         if self.etat == "resultat":
-            if self.fx and not self._faisceau_fini():     # connecteur suivant
+            if self.fx and not self._faisceau_fini():
                 self._connecteur_suivant()
-            else:                                         # même connecteur : nouvelle prise
+            else:                                    # même connecteur : nouvelle prise
                 self.prise += 1
                 self.id_ligne = None
         if self.etat != "controle" and self._matricule_ok():
@@ -853,8 +1022,8 @@ class Fenetre(QMainWindow):
         self.jeton += 1
         self.dernier_essai = time.monotonic()
         self._etapes(3)
-        self._verdict("Contrôle en cours…", "Photo et mesure  ·  Échap pour annuler", "controle")
-        self.vue.definir_etiquette("ANALYSE…", COULEURS["accent"], clignote=True)
+        self._verdict("Contrôle…", "", "controle")
+        self.vue.definir_etiquette("ANALYSE…", COULEURS["accent"], clignote=True, balayage=True)
         self._vider_aiguilles("Mesure des aiguilles…")
         self._boutons()
         self.scene_controlee = self.vignette
@@ -876,11 +1045,24 @@ class Fenetre(QMainWindow):
             return
         self._annuler()
         self._verdict("ERREUR", f"Pas de réponse après {self.delai_controle_s:g} s. "
-                      "Vérifiez la caméra puis réessayez (F5).", "erreur")
+                      "Vérifiez la caméra puis réessayez (7).", "erreur")
         self._bandeau("Contrôle abandonné", "erreur")
         self._boutons()
 
     def _nouveau(self):
+        self._rafale = ""
+        if self.attente_sup:
+            self._annuler_autorisation("Autorisation annulée")
+            return
+        if self.a_valider:
+            self._bandeau("7 = valider", "alerte")
+            return
+        self._log("Échap")
+        if self.saisie == "equipe" or (self.saisie == "matricule" and self.ed_mat.text()):
+            self.saisie = "matricule"           # Échap pendant la saisie : on recommence le matricule
+            self.ed_mat.clear()
+            self._afficher_saisie()
+            return
         if self.etat == "controle":
             self._annuler()
         self.ed_ref.clear(); self.ed_serie.clear(); self.ed_rem.clear()
@@ -888,48 +1070,127 @@ class Fenetre(QMainWindow):
         self._etat_attente()
 
     def _signaler(self):
-        """Verdict jugé faux par l'opérateur : copie de la photo (brute + annotée + détail)
-        dans resultats\\a_verifier\\AAAA-MM-JJ\\, et mention dans le journal du jour.
-        Ces photos seront annotées puis ajoutées au dataset pour réentraîner le modèle."""
-        if self.etat != "resultat" or not self.resultat or self.signale:
+        """Touche 4 : demande à changer le verdict du dernier connecteur. Rien ne change tant qu'un
+        superviseur n'a pas scanné son QR (une autorisation = une seule correction)."""
+        if self.attente_sup:
+            self._annuler_autorisation("Autorisation annulée")
             return
-        r = self.resultat
-        dest = self.dossier_resultats / "a_verifier" / datetime.now().strftime("%Y-%m-%d")
-        try:
-            dest.mkdir(parents=True, exist_ok=True)
-            annote = str(r["fichier"])
-            for f in (annote, r.get("fichier_brut", ""), annote.replace("_annote.jpg", ".json")):
-                if f and os.path.exists(f):
-                    shutil.copy2(f, dest)
-        except Exception as e:
-            QMessageBox.warning(self, "Signaler", f"Copie impossible :\n{e}")
+        d = self.dernier_ctrl
+        if self.etat not in ("resultat", "pret") or not d:
             return
-        self.signale = True
-        if self.id_ligne:
-            rem = self.ed_rem.text().strip()
-            self.journal.modifier(self.id_ligne, remarque=(rem + " | " if rem else "") + "VERDICT SIGNALÉ FAUX")
-        self._bandeau(f"Photo signalée : copiée dans {dest}  ·  merci", "alerte")
+        if not superviseurs.charger(self.fichier_superviseurs):
+            self._bandeau("Aucun superviseur enregistré", "erreur")
+            return
+        self.attente_sup = True
+        avant = self._dernier_verdict
+        self._verdict("QR superviseur", f"n°{d['courant']}\n4 = annuler" if d["courant"] else "4 = annuler", "alerte")
+        self._dernier_verdict = avant           # à remettre après l'autorisation ou l'annulation
+        self._bandeau("Appelez un superviseur", "alerte")
+        self._log("autorisation demandée")
+        self._minuterie_sup.start(int(self.delai_superviseur_s * 1000))
         self._boutons()
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()
+
+    def _fin_autorisation(self):
+        self.attente_sup = False
+        self._minuterie_sup.stop()
+        if self._dernier_verdict:
+            self._verdict(*self._dernier_verdict)
+
+    def _annuler_autorisation(self, message):
+        if not self.attente_sup:
+            return
+        self._fin_autorisation()
+        self._log(message.lower())
+        self._bandeau(message, "alerte")
+        self._boutons()
+
+    def _scan_superviseur(self, texte):
+        if not self.attente_sup:
+            self._bandeau("Appuyez d'abord sur 4", "alerte")
+            return
+        nom = superviseurs.reconnaitre(texte, self.fichier_superviseurs)
+        if not nom:
+            self._bandeau("QR non autorisé", "erreur")
+            self._log("QR non autorisé")
+            return
+        self._fin_autorisation()
+        self._appliquer_correction(nom)
+
+    def _appliquer_correction(self, superviseur):
+        """Inverse le verdict de la caméra (NOK -> OK s'il n'y a pas de pliage, OK -> NOK s'il y en a
+        un) ou annule la correction. La caméra, la correction, l'opérateur et le superviseur sont notés
+        au journal ; la photo est copiée dans resultats\\a_verifier\\."""
+        d = self.dernier_ctrl
+        if self.etat not in ("resultat", "pret") or not d:
+            return
+        corriger = not d.get("corrige")
+        camera = "OK" if d["ok"] else "NOK"
+        final = (not d["ok"]) if corriger else d["ok"]
+        texte = "OK" if final else "NOK"
+        if corriger:
+            r = d["r"]
+            dest = self.dossier_resultats / "a_verifier" / datetime.now().strftime("%Y-%m-%d")
+            try:
+                dest.mkdir(parents=True, exist_ok=True)
+                annote = str(r["fichier"])
+                for f in (annote, r.get("fichier_brut", ""), annote.replace("_annote.jpg", ".json")):
+                    if f and os.path.exists(f):
+                        shutil.copy2(f, dest)
+            except Exception as e:
+                print("Copie impossible :", e)
+        d["corrige"] = corriger
+        note = (f"{'corrigé' if corriger else 'correction annulée'} par opérateur "
+                f"{self.ed_mat.text().strip()}").strip()
+        if d["id"]:
+            self.journal.modifier(d["id"], verdict=texte, verdict_camera=camera, correction=note,
+                                  superviseur=superviseur)
+        self._log(f"{note}, autorisé par {superviseur} : connecteur {d['courant']}, caméra {camera}, final {texte}")
+        fx = self.fx
+        if fx:
+            k = d["courant"]
+            cycle.corriger(fx, k, d["ok"], corriger)
+            fx.setdefault("autorise", {})[k] = superviseur
+            if self._faisceau_fini():
+                nok = cycle.connecteurs_nok(fx)
+                mauvais = bool(nok) or self.test_lecteur
+                self._enregistrer_faisceau(fx, "NOK" if mauvais else "OK")
+                self._verdict("FAISCEAU NOK" if mauvais else "FAISCEAU OK",
+                              (", ".join(f"n°{n}" for n in nok) if nok else "corrigé opérateur" if fx["corriges"]
+                               else "") + "\n7 = valider", "nok" if mauvais else "ok", grand=True)
+            elif self.etat == "resultat":
+                self._verdict(texte, f"{k}/{fx['n']}{' corrigé' if corriger else ''}\nRetirez",
+                              "ok" if final else "nok", grand=True)
+            self._maj_faisceau()
+        if self.etat == "resultat" and corriger:
+            self.vue.definir_etiquette(f"CORRIGÉ PAR OPÉRATEUR  ·  {texte}",
+                                       COULEURS["vert_vif"] if final else COULEURS["rouge_vif"])
+        num = f"n°{d['courant']} " if fx else ""
+        self._bandeau(f"{num}corrigé par opérateur : {texte}" if corriger else f"{num}correction annulée : {texte}",
+                      "alerte")
+        self._compteurs()
+        self._boutons()
+        self._excel()
 
     def _enregistrer_champs(self):
         if self.id_ligne and self.journal.modifier(self.id_ligne, serie_lot=self.ed_serie.text().strip(),
                                                    remarque=self.ed_rem.text().strip()):
             self._bandeau(self.texte_bandeau.split("  ·  remarque")[0] + "  ·  remarque enregistrée", "pret")
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()
 
     def _excel(self):
-        try:
-            f = self.journal.exporter_excel()
-        except Exception as e:
-            QMessageBox.warning(self, "Excel", f"Export impossible :\n{e}")
-            return
-        self._bandeau(f"Excel créé : {f}", "ok")
-        try:
-            os.startfile(str(f))
-        except Exception:
-            pass
-        self.ed_ref.setFocus()
+        """Met à jour l'Excel du jour (resultats\\excel) en arrière-plan : l'écran ne se fige pas."""
+        self._excel_a_faire = True
+        if self._fil_excel and self._fil_excel.is_alive():
+            return                              # le fil en cours repassera
+        self._fil_excel = threading.Thread(target=self._ecrire_excel, daemon=True)
+        self._fil_excel.start()
+
+    def _ecrire_excel(self):
+        while self._excel_a_faire:
+            self._excel_a_faire = False
+            try:
+                self.journal.exporter_excel()
+            except Exception as e:              # le journal CSV reste complet
+                print("Excel non créé :", e)
 
     def _vue_entiere(self):
         self.idx_aiguille = -1
@@ -985,23 +1246,71 @@ class Fenetre(QMainWindow):
         self.vignette = cv2.GaussianBlur(g, (5, 5), 0)
         if self.etat in ("attente", "pret"):
             self.vue.afficher(image)
-        if not (self.chk_auto.isChecked() and pose and self.camera_dispo):
+        auto = self.chk_auto.isChecked()
+        if self.attente_sup:                        # rien n'avance pendant qu'on attend le superviseur
             return
-        if self.etat == "pret":
-            # connecteur posé : contrôle ; mal placé : nouvel essai dès qu'il bouge, sinon toutes les 2 s
-            reessai = self.mal_place and time.monotonic() - self.dernier_essai >= self.reessai_s
-            if self._scene_nouvelle() or reessai:
-                self._lancer(auto=True)
-        elif self.etat == "resultat" and self._scene_nouvelle():
-            # l'image a changé : connecteur retiré ou suivant posé
-            if self.fx and self._faisceau_fini():
-                if not self.ref_auto:
-                    self._etat_attente()          # faisceau terminé : on attend l'étiquette du suivant
-                    return
-                self._passer_ref_auto()           # sans étiquette : faisceau suivant tout de suite
-            else:
-                self._connecteur_suivant()
+        if self.etat == "resultat":
+            if self.a_valider or not self.fx:       # faisceau terminé : on attend la touche 7
+                return
+            self._verifier_presence(pose=True)      # attendre que le connecteur soit retiré
+            if not auto and self._scene_nouvelle():
+                self.vue.afficher(image)
+            return
+        if not auto:
+            if self.etat == "pret" and self.fx:     # 7 permis seulement quand le connecteur est posé
+                self._verifier_presence(pose)
+            return
+        if not (pose and self.camera_dispo) or self.etat != "pret":
+            return
+        # connecteur posé : contrôle ; mal placé : nouvel essai dès qu'il bouge, sinon toutes les 2 s
+        reessai = self.mal_place and time.monotonic() - self.dernier_essai >= self.reessai_s
+        if self._scene_nouvelle() or reessai:
             self._lancer(auto=True)
+
+    def _verifier_presence(self, pose):
+        """Demande au modèle combien d'aiguilles sont visibles (au plus toutes les 0,8 s)."""
+        t = time.monotonic()
+        if pose and self.camera_dispo and t - self._t_verif >= 0.8:
+            self._t_verif = t
+            self.acq.demander_verification(self.reference, self.jeton)
+
+    def _sur_presence(self, nb, jeton):
+        """Retrait : deux vérifications de suite presque sans aiguille. Posé : au moins la moitié."""
+        if jeton != self.jeton or self.a_valider or not self.fx or self.attente_sup:
+            return
+        attendu = int(self.refs.params(self.reference).get("nb_aiguilles") or 0)
+        if self.etat == "resultat":
+            if not self.presence.retrait(nb, attendu):
+                return
+            self._log(f"retrait vu ({nb} aiguilles), connecteur suivant")
+            self._connecteur_suivant()
+            self.scene_controlee = self.vignette    # en automatique : photo quand un connecteur est reposé
+        elif self.etat == "pret" and not self.chk_auto.isChecked():
+            pose = self.presence.pose(nb, attendu, self.pose_vu)
+            if pose == self.pose_vu:
+                return
+            self.pose_vu = pose
+            self._log("connecteur posé" if pose else "connecteur retiré")
+            self._etat_pret()
+
+    def _valider_faisceau(self):
+        """Touche 7 après le dernier connecteur : le faisceau est clos, puis imprimé s'il est OK."""
+        self.a_valider = False
+        self._log("faisceau validé")
+        imprimer = self.et_auto and bool(self.dernier_faisceau)
+        self._etat_attente()
+        if imprimer:
+            self._imprimer()
+
+    def _log(self, texte):
+        """Journal des événements du poste : resultats\\interface\\evenements_AAAA-MM-JJ.log"""
+        fx = f"  [{self.fx['reference']} {self.fx['compteur']} {self.fx['courant']}/{self.fx['n']}]" if self.fx else ""
+        try:
+            self.journal.dossier.mkdir(parents=True, exist_ok=True)
+            with open(self.journal.dossier / f"evenements_{datetime.now():%Y-%m-%d}.log", "a", encoding="utf-8") as f:
+                f.write(f"{datetime.now():%H:%M:%S}  {texte}{fx}\n")
+        except OSError as e:
+            print("Événement non noté :", e)
 
     def _scene_nouvelle(self):
         """Vrai si l'image a changé depuis la dernière photo contrôlée (connecteur changé ou reposé)."""
@@ -1009,13 +1318,16 @@ class Fenetre(QMainWindow):
             return True
         if self.scene_controlee.shape != self.vignette.shape:
             return True
-        return float(cv2.absdiff(self.scene_controlee, self.vignette).mean()) > self.seuil_changement
+        ecart = cv2.absdiff(self.scene_controlee, self.vignette)
+        # changement d'ensemble, ou net sur une partie de l'image (petit connecteur sur fond fixe)
+        return float(ecart.mean()) > self.seuil_changement or float((ecart > 25).mean()) > self.part_changee
 
     def _sur_vide(self, reference, jeton):
         # contrôle auto sans aucune aiguille : pas de connecteur, on attend qu'il soit posé
         if jeton != self.jeton or self.etat != "controle":
             return
         self.minuterie.stop()
+        self.pose_vu = False
         self._etat_pret()
 
     def _sur_mal_place(self, raison, jeton):
@@ -1029,19 +1341,21 @@ class Fenetre(QMainWindow):
             return                      # demande déjà annulée
         self.minuterie.stop()
         self.etat = "pret" if self.reference else "attente"
-        self._verdict("Erreur", message + "\nCorrigez puis F5, ou scannez une autre référence.", "erreur")
+        self._verdict("Erreur", message, "erreur")
         self._bandeau("Erreur pendant le contrôle", "erreur")
         self.vue.definir_etiquette("EN DIRECT", COULEURS["rouge_vif"], clignote=True)
         self._boutons()
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()
 
     def _sur_resultat(self, r):
         if r.get("jeton") != self.jeton or self.etat != "controle":
             return                      # demande annulée (Nouveau, autre référence...)
         self.minuterie.stop()
+        reste = self.duree_scan_s - (time.monotonic() - self.dernier_essai)
+        if reste > 0.01:                # laisser voir le balayage avant le verdict
+            QTimer.singleShot(int(reste * 1000) + 1, lambda: self._sur_resultat(r))
+            return
         self.etat = "resultat"
         self.resultat = r
-        self.signale = False
         self.idx_aiguille = -1
         res = r["res"]
         nette = r["nettete"] >= self.seuil_nette
@@ -1050,33 +1364,32 @@ class Fenetre(QMainWindow):
         self.vue.vue_entiere(anime=False)
         self.vue.entourer()
         fx = self.fx
+        self._t_verif = time.monotonic()
+        self.presence.oublier()
         if fx:
-            fx["verdicts"][fx["courant"]] = bool(res.ok)
-        num = f"Connecteur {fx['courant']}/{fx['n']}" if fx else ""
-        detail = (f"{len(res.aiguilles)} aiguilles droites   ·   max {angle_max:.1f}°".replace(".", ",")
-                  if res.ok else res.motif)
+            cycle.noter(fx, res.ok)
+            self.a_valider = self._faisceau_fini()
+        num = f"{fx['courant']}/{fx['n']}" if fx else ""
         if fx and self._faisceau_fini():
             # dernier connecteur : verdict du faisceau entier (NOK dès qu'un connecteur est NOK)
-            nok = [k for k in sorted(fx["verdicts"]) if not fx["verdicts"][k]]
-            self._enregistrer_faisceau(fx, "NOK" if nok else "OK")
-            self._verdict("FAISCEAU NOK" if nok else "FAISCEAU OK",
-                          f"{num} : {'OK' if res.ok else 'NOK'}\n"
-                          + (f"Connecteurs NOK : {', '.join(f'n°{k}' for k in nok)}" if nok
-                             else f"Les {fx['n']} connecteurs sont OK"),
-                          "nok" if nok else "ok", grand=True)
-        elif res.ok:
-            self._verdict("OK", (num + "\n" if num else "") + detail, "ok", grand=True)
+            nok = cycle.connecteurs_nok(fx)
+            mauvais = bool(nok) or self.test_lecteur
+            self._enregistrer_faisceau(fx, "NOK" if mauvais else "OK")
+            self._verdict("FAISCEAU NOK" if mauvais else "FAISCEAU OK",
+                          (", ".join(f"n°{k}" for k in nok) + "\n" if nok else "TEST\n" if self.test_lecteur else "")
+                          + ("corrigé opérateur\n" if fx["corriges"] and not nok else "") + "7 = valider",
+                          "nok" if mauvais else "ok", grand=True)
         else:
-            self._verdict("NOK", (num + "\n" if num else "") + detail, "nok", grand=True)
+            self._verdict("OK" if res.ok else "NOK", f"{num}\nRetirez" if fx else num, "ok" if res.ok else "nok", grand=True)
         self.vue.definir_etiquette(f"PHOTO CONTRÔLÉE  ·  {'OK' if res.ok else 'NOK'}",
                                    COULEURS["vert_vif"] if res.ok else COULEURS["rouge_vif"])
+        h, w = r["annotee"].shape[:2]
+        self.vue.reveler([((a.base[0] + a.pointe[0]) / 2 / w, (a.base[1] + a.pointe[1]) / 2 / h, not a.nok)
+                          for a in res.aiguilles])
         self.grille.definir([(a.angle_deg, a.nok) for a in res.aiguilles])
         self.lbl_info_aig.setText(f"{len(res.aiguilles)} vues  ·  {res.nb_nok} NOK"
                                   .replace(".", ","))
-        self._bandeau(f"{self._nom_faisceau()}  ·  {num or 'contrôle n°' + str(self.num_controle)}"
-                      f"{'' if nette else '  ·  image floue'}",
-                      ("ok" if (all(fx["verdicts"].values()) if fx and self._faisceau_fini() else res.ok)
-                       else "nok") if nette else "alerte")
+        self._bandeau("" if nette else "Image floue", "alerte" if not nette else "pret")
         self._texte_aiguille("◀ ▶  voir chaque aiguille")
         self.vue.afficher_alerte()
         self.mal_place = ""
@@ -1087,21 +1400,25 @@ class Fenetre(QMainWindow):
             reference=r["reference"],
             compteur=fx["compteur"] if fx else "", etiquette=fx["etiquette"] if fx else "", connecteur=f"{fx['courant']}/{fx['n']}" if fx else "",
             controle_n=self.num_controle, prise=self.prise, serie_lot=self.ed_serie.text().strip(),
-            remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK", motif=res.motif,
+            remarque=self.ed_rem.text().strip(), verdict="OK" if res.ok else "NOK",
+            verdict_camera="OK" if res.ok else "NOK", motif=res.motif,
             nb_aiguilles=len(res.aiguilles), nb_nok=res.nb_nok, nb_manquantes=res.nb_manquantes,
             angle_max_deg=f"{angle_max:.2f}", seuil_deg=res.seuils_texte, nettete=f"{r['nettete']:.0f}",
             aiguilles_defaut=", ".join(f"n°{i} ({a.angle_deg:.1f}°)".replace(".", ",")
                                        for i, a in enumerate(res.aiguilles, 1) if a.nok),
             image_annotee=r["fichier"], image_brute=r.get("fichier_brut", "")))
+        self.dernier_ctrl = dict(r=r, id=self.id_ligne, courant=fx["courant"] if fx else 0, ok=bool(res.ok))
+        self._log(f"verdict {'OK' if res.ok else 'NOK'}")
         self._compteurs()
         self._maj_faisceau()
         self._boutons()
-        self.ed_ref.setFocus(); self.ed_ref.selectAll()   # prêt pour le scan suivant
-        if self.et_auto and fx and self._faisceau_fini() and self.dernier_faisceau:   # jamais pour un NOK
-            QTimer.singleShot(400, self._imprimer)
-
     def closeEvent(self, e):
         self.acq.arreter()
+        self._fermer_faisceau()                 # faisceau en cours : noté incomplet
+        if self.journal.lire():
+            self._excel()
+        if self._fil_excel:
+            self._fil_excel.join(60)
         super().closeEvent(e)
 
 
@@ -1118,6 +1435,8 @@ def main(argv=None):
     ap.add_argument("--theme", choices=["sombre", "clair"], help="thème de l'écran (sinon le dernier choisi)")
     ap.add_argument("--essai", action="store_true",
                     help="archiver dans resultats_essai\\ au lieu de resultats\\")
+    ap.add_argument("--etiquette", help="texte scanné à valider dès l'ouverture")
+    ap.add_argument("--test-lecteur", action="store_true", help="aucune impression, faisceau forcé NOK")
     a = ap.parse_args(argv)
 
     # Écrans à 125 % / 150 % : garder l'échelle exacte de Windows (sinon Qt arrondit à 200 %)
@@ -1136,11 +1455,15 @@ def main(argv=None):
         f.resize(1400, 860); f.show()
     else:
         f.showMaximized()
-    if a.matricule or not f.avec_matricule:
-        f.ed_ref.setFocus()
-    else:
-        f.ed_mat.setFocus()
-    if a.essai and a.matricule and a.reference:
+    if a.test_lecteur:
+        f.ref_auto = ""
+        f.setWindowTitle("TEST LECTEUR - aucune impression")
+    if a.etiquette:
+        def scanner():
+            f.ed_ref.setText(a.etiquette)
+            f._sur_scan()
+        QTimer.singleShot(1500, scanner)
+    elif a.essai and a.matricule and a.reference:
         # mode essai : la référence pré-remplie est validée tout de suite (comme un scan)
         QTimer.singleShot(1500, f._sur_scan)
     return app.exec_()

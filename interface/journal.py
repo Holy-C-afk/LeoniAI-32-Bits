@@ -2,8 +2,8 @@
 
 Chaque contrôle fait par l'interface ajoute une ligne dans
     resultats/interface/AAAA-MM-JJ.csv
-(avec matricule, n° de série, remarque, prise, chemins des images...). Le bouton
-Excel transforme le fichier du jour en  resultats/excel/controles_AAAA-MM-JJ.xlsx,
+(avec matricule, n° de série, remarque, prise, chemins des images...). Après chaque
+faisceau et à la fermeture, l'écran transforme le fichier du jour en  resultats/excel/controles_AAAA-MM-JJ.xlsx,
 avec une miniature de l'image annotée sur chaque ligne et des liens vers les images.
 """
 import io
@@ -13,32 +13,38 @@ from pathlib import Path
 
 COLONNES = ["id", "date", "heure", "poste", "matricule", "equipe", "reference", "compteur", "connecteur",
             "etiquette", "controle_n", "prise",
-            "serie_lot", "remarque", "verdict", "motif", "nb_aiguilles", "nb_nok", "nb_manquantes",
+            "serie_lot", "remarque", "verdict", "verdict_camera", "correction", "superviseur", "motif", "nb_aiguilles", "nb_nok", "nb_manquantes",
             "angle_max_deg", "aiguilles_defaut", "seuil_deg", "nettete", "image_annotee", "image_brute"]
 
 # Ordre des colonnes dans Excel ("apercu" = miniature de l'image annotée)
 COLONNES_EXCEL = ["date", "heure", "matricule", "equipe", "reference", "compteur", "connecteur", "controle_n", "prise",
                   "serie_lot", "remarque",
-                  "verdict", "apercu", "motif", "aiguilles_defaut", "angle_max_deg", "nb_aiguilles", "nb_nok",
+                  "verdict", "verdict_camera", "correction", "superviseur", "apercu", "motif", "aiguilles_defaut", "angle_max_deg", "nb_aiguilles", "nb_nok",
                   "nb_manquantes", "seuil_deg", "nettete", "poste", "image_annotee", "image_brute"]
 LARGEUR_APERCU = 200      # pixels
 
 # Une ligne par faisceau dans  resultats/interface/faisceaux_AAAA-MM-JJ.csv
 COLONNES_FAISCEAU = ["id", "date", "heure", "poste", "matricule", "equipe", "reference", "compteur", "etiquette", "nb_connecteurs",
-                     "nb_ok", "nb_nok", "verdict", "connecteurs_nok"]
+                     "nb_ok", "nb_nok", "verdict", "connecteurs_nok", "corriges"]
 TITRES_FAISCEAU = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "matricule": "Matricule",
                    "equipe": "Équipe", "reference": "Référence",
                    "compteur": "Compteur", "etiquette": "Étiquette lue", "nb_connecteurs": "Connecteurs", "nb_ok": "OK", "nb_nok": "NOK",
-                   "verdict": "Verdict faisceau", "connecteurs_nok": "Connecteurs NOK"}
+                   "verdict": "Verdict faisceau", "connecteurs_nok": "Connecteurs NOK",
+                   "corriges": "Corrigés par opérateur"}
 
 TITRES = {"id": "Id", "date": "Date", "heure": "Heure", "poste": "Poste", "matricule": "Matricule",
           "equipe": "Équipe", "reference": "Référence", "compteur": "Compteur faisceau", "connecteur": "Connecteur", "etiquette": "Étiquette lue",
           "controle_n": "Contrôle n°", "prise": "Prise",
           "serie_lot": "N° série / lot", "remarque": "Remarque", "verdict": "Verdict", "motif": "Motif",
+          "verdict_camera": "Verdict caméra", "correction": "Correction opérateur",
+          "superviseur": "Autorisé par",
           "nb_aiguilles": "Aiguilles vues", "nb_nok": "Aiguilles NOK", "nb_manquantes": "Manquantes",
           "angle_max_deg": "Angle max (°)", "seuil_deg": "Seuil (°)", "nettete": "Netteté",
           "aiguilles_defaut": "Aiguilles en défaut", "apercu": "Image",
           "image_annotee": "Image annotée", "image_brute": "Image brute"}
+
+
+_miniatures = {}      # (image, date du fichier) -> JPEG réduit : une image n'est lue qu'une fois
 
 
 class Journal:
@@ -191,7 +197,7 @@ class Journal:
 
         largeurs = {"date": 11, "heure": 9, "poste": 16, "matricule": 11, "reference": 22,
                     "controle_n": 9, "prise": 7, "serie_lot": 14, "remarque": 24, "verdict": 9, "compteur": 14, "connecteur": 10,
-                    "apercu": LARGEUR_APERCU / 7 + 2, "motif": 30, "aiguilles_defaut": 24,
+                    "apercu": LARGEUR_APERCU / 7 + 2, "correction": 30, "verdict_camera": 14, "superviseur": 18, "motif": 30, "aiguilles_defaut": 24,
                     "image_annotee": 13, "image_brute": 13}
         for i, c in enumerate(cols, 1):
             ws.column_dimensions[get_column_letter(i)].width = largeurs.get(c, 11)
@@ -215,7 +221,7 @@ class Journal:
                 cel.font = Font(bold=True)
             for i, c in enumerate(cf, 1):
                 wf.column_dimensions[get_column_letter(i)].width = {"reference": 22, "compteur": 16, "poste": 16,
-                                                                    "verdict": 16, "connecteurs_nok": 22}.get(c, 11)
+                                                                    "verdict": 16, "connecteurs_nok": 22, "corriges": 30}.get(c, 11)
             wf.freeze_panes = "A2"
 
         # Petit résumé du jour
@@ -255,13 +261,16 @@ class Journal:
         if not chemin_img or not Path(chemin_img).exists():
             return None
         try:
-            from PIL import Image as ImagePil
-            with ImagePil.open(chemin_img) as im:
-                im = im.convert("RGB")
-                im.thumbnail((LARGEUR_APERCU, LARGEUR_APERCU))
-                tampon = io.BytesIO()
-                im.save(tampon, "JPEG", quality=80)
-            tampon.seek(0)
-            return tampon
+            cle = (chemin_img, Path(chemin_img).stat().st_mtime_ns)
+            if cle not in _miniatures:
+                from PIL import Image as ImagePil
+                with ImagePil.open(chemin_img) as im:
+                    im.draft("RGB", (LARGEUR_APERCU, LARGEUR_APERCU))   # décodage JPEG réduit, bien plus rapide
+                    im = im.convert("RGB")
+                    im.thumbnail((LARGEUR_APERCU, LARGEUR_APERCU))
+                    tampon = io.BytesIO()
+                    im.save(tampon, "JPEG", quality=80)
+                _miniatures[cle] = tampon.getvalue()
+            return io.BytesIO(_miniatures[cle])
         except Exception:
             return None
